@@ -119,6 +119,9 @@ private final class ToolbarWindow: NSWindow {
 }
 
 /// 毛玻璃底 + 大圆角 + 一圈细描边（浅色背景上不描边会糊成一片）
+///
+/// 圆角必须用 maskImage：毛玻璃由窗口服务器合成，不吃 layer 的 cornerRadius / masksToBounds，
+/// 那样只裁掉了按钮，背景板和窗口阴影仍是方的。maskImage 同时决定了透明窗口的阴影形状。
 private final class ToolbarBackground: NSVisualEffectView {
     static let radius: CGFloat = 10
 
@@ -127,28 +130,45 @@ private final class ToolbarBackground: NSVisualEffectView {
         material = .popover
         state = .active
         blendingMode = .behindWindow
-        wantsLayer = true
-        layer?.cornerRadius = Self.radius
-        layer?.masksToBounds = true
-        layer?.borderWidth = 0.5
-        updateBorder()
+        maskImage = Self.roundedMask(radius: Self.radius)
+
+        let border = ToolbarBorder()
+        border.autoresizingMask = [.width, .height]
+        border.frame = bounds
+        addSubview(border)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    // CGColor 不会自己跟着深浅色切换，外观变化时重取
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateBorder()
+    /// 九宫格圆角遮罩：四角按 capInsets 保持不变，中间拉伸，任意尺寸都适用
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let edge = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: edge, height: edge), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
+    }
+}
+
+/// 描边单独画：layer 的 borderWidth 是沿方形边界画的，被圆角遮罩一裁，四个角会缺一截
+private final class ToolbarBorder: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let radius = ToolbarBackground.radius
+        let path = NSBezierPath(
+            roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
+        path.lineWidth = 1
+        NSColor.labelColor.withAlphaComponent(0.12).setStroke()
+        path.stroke()
     }
 
-    private func updateBorder() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.borderColor = NSColor.separatorColor.cgColor
-        }
-    }
+    // 纯装饰，不拦截点击
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 private final class ToolbarSeparator: NSView {
@@ -165,8 +185,9 @@ private final class ToolbarSeparator: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    // separatorColor 在毛玻璃上几乎透明，看不出分组，用带透明度的 labelColor
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.separatorColor.setFill()
+        NSColor.labelColor.withAlphaComponent(0.18).setFill()
         bounds.fill()
     }
 }
