@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let resultWindow = ResultWindow()
     private let settingsWindow = SettingsWindow()
     private var isCapturing = false
+    private var pins: [PinController] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildStatusItem()
@@ -27,12 +28,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func buildStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(
-            systemSymbolName: "text.viewfinder", accessibilityDescription: "OCR Snip"
+            systemSymbolName: "text.viewfinder", accessibilityDescription: "PinShot"
         )
 
         let menu = NSMenu()
         let capture = NSMenuItem(
-            title: "截图识别文字", action: #selector(startCapture), keyEquivalent: ""
+            title: "截图", action: #selector(startCapture), keyEquivalent: ""
         )
         capture.target = self
         menu.addItem(capture)
@@ -136,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "还需要在系统设置里批准"
-        alert.informativeText = "OCR Snip 已登记为登录项，但系统要你亲自批准之后才会真正开机启动。"
+        alert.informativeText = "PinShot 已登记为登录项，但系统要你亲自批准之后才会真正开机启动。"
         alert.addButton(withTitle: "打开登录项设置")
         alert.addButton(withTitle: "稍后")
         if alert.runModal() == .alertFirstButtonReturn { LoginItem.openSystemSettings() }
@@ -148,20 +149,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !isCapturing else { return }
         isCapturing = true
 
+        let tracker = SelectionTracker()
+        tracker.start()
+
         // screencapture 会阻塞到用户框选结束，不能占着主线程
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let url = ScreenCapture.interactiveRegion() else {
-                DispatchQueue.main.async { self?.isCapturing = false } // 用户按 ESC 取消
-                return
-            }
-            defer { try? FileManager.default.removeItem(at: url) }
-
-            let result = Result { try TextRecognizer.recognize(imageAt: url) }
-
+            let url = ScreenCapture.interactiveRegion()
             DispatchQueue.main.async {
+                let selection = tracker.stop()
                 self?.isCapturing = false
-                self?.present(result)
+                guard let url else { return } // 用户按 ESC 取消
+                defer { try? FileManager.default.removeItem(at: url) }
+                self?.pin(imageAt: url, selection: selection)
             }
+        }
+    }
+
+    /// 把截图钉在屏幕上，尽量放回框选的原位
+    private func pin(imageAt url: URL, selection: SelectionTracker.Result) {
+        guard let data = try? Data(contentsOf: url),
+              let image = NSBitmapImageRep(data: data)?.cgImage else {
+            alert("截图读取失败", info: "系统截图工具没有产出可读的图片，请重试。")
+            return
+        }
+
+        // 截图像素按截图所在屏幕的缩放比换算成点，贴图才和原内容一样大
+        let anchor = selection.up ?? NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(anchor, $0.frame, false) } ?? NSScreen.main
+        let scale = screen?.backingScaleFactor ?? 1
+        let size = NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        let frame = PinPlacement.frame(
+            imageSize: size, down: selection.down, up: selection.up,
+            fallback: anchor, screenFrame: screen?.frame
+        )
+
+        let pin = PinController(image: image, pointSize: size, frame: frame)
+        pin.onClose = { [weak self] closed in self?.pins.removeAll { $0 === closed } }
+        pin.onRecognize = { [weak self] in self?.recognize($0) }
+        pins.append(pin)
+        pin.show()
+    }
+
+    private func recognize(_ image: CGImage) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try TextRecognizer.recognize(image) }
+            DispatchQueue.main.async { self?.present(result) }
         }
     }
 

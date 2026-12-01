@@ -1,9 +1,9 @@
-下载 `OCR-Snip.zip`，解压后把 `OCR Snip.app` 拖进「应用程序」。
+下载 `PinShot.zip`，解压后把 `PinShot.app` 拖进「应用程序」。
 
-想核对完整性，用同一个 Release 里的 `OCR-Snip.zip.sha256`：
+想核对完整性，用同一个 Release 里的 `PinShot.zip.sha256`：
 
 ```bash
-shasum -a 256 -c OCR-Snip.zip.sha256
+shasum -a 256 -c PinShot.zip.sha256
 ```
 
 ## ⚠️ 首次打开必读
@@ -14,7 +14,7 @@ shasum -a 256 -c OCR-Snip.zip.sha256
 终端执行一次即可解除：
 
 ```bash
-xattr -dr com.apple.quarantine "/Applications/OCR Snip.app"
+xattr -dr com.apple.quarantine "/Applications/PinShot.app"
 ```
 
 介意的话，源码就在仓库里，`./build.sh` 自己编一份，不需要完整 Xcode。
@@ -22,16 +22,20 @@ xattr -dr com.apple.quarantine "/Applications/OCR Snip.app"
 ## 授权
 
 首次按快捷键会要**屏幕录制**权限：系统设置 → 隐私与安全性 → 录屏与系统录音，
-勾上 OCR Snip，然后**退出 App 重开**（不重开不生效）。
+勾上 PinShot，然后**退出 App 重开**（不重开不生效）。
 
 ## 用法
 
 App 常驻菜单栏，没有 Dock 图标。
 
-按 **⌃⇧T**（默认快捷键，可改）→ 框选 → 确认窗里检查文字 → `Enter` 复制，`Esc` 取消。
-也可以点菜单栏图标选「截图识别文字」。
+按 **⌃⇧T**（默认快捷键，可改）→ 框选 → 截图变成**贴图**钉在原位、置顶，下方是标注工具条：
 
-确认窗里的文字能直接编辑，「合并段落」把被 OCR 按视觉行切断的文字接回段落，`⌘Z` 撤销。
+- 矩形、椭圆、箭头、文字标注，`⌘Z` 撤销 / `⌘⇧Z` 恢复
+- 拖动移动、滚轮缩放、空格显示/隐藏工具条
+- `⌘C` 复制、`⌘S` 保存（带标注），双击或 `Esc` 关闭
+- **取字**：工具条按钮或右键菜单，识别图里的文字，在确认窗里检查、编辑（「合并段落」可把被切断的行接回段落），`Enter` 复制
+
+也可以点菜单栏图标选「截图」。
 
 快捷键在菜单栏「设置…」（`⌘,`）里改。启动时若提示快捷键注册失败，多半是被别的 App 占了，换一个即可。
 

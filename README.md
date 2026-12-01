@@ -1,26 +1,26 @@
-# OCR Snip
+# PinShot
 
 > **仅 macOS 13+**（Apple Silicon / Intel）。实现依赖 Vision、AppKit、Carbon 等 Apple 专有框架，
 > Windows / Linux 无法运行，也没有移植计划。
 > Windows 上请用微软官方免费的 **PowerToys → Text Extractor**，功能等价。
 
-给 macOS 补一个「截图取字」快捷键。框选屏幕任意区域 → Vision 识别 → 确认窗里看一眼 → 复制。
-
-截图、标注、贴图这些交给 Snipaste，这里只做它没有的那一件事，两者互不干扰。
+macOS 菜单栏截图小工具：**一个快捷键**框选 → 截图钉在屏幕上（贴图）→ 画框、画圈、箭头、写字 → 复制 / 保存，
+或者一键「取字」把图里的文字识别出来。贴图交互参照 Snipaste。
 
 - **离线**：走系统 Vision 框架，不联网、不上传、无 API 费用
 - **无依赖**：框选复用系统 `screencapture -i`，不自绘覆盖层
+- **贴回原位**：贴图出现在你刚框的位置上，和原内容严丝合缝
 - **常驻菜单栏**：不占 Dock
 - **可开机启动**：设置里开关，状态与系统「登录项」同源，不会各存一份
 
 ## 下载
 
-👉 [**最新版本**](https://github.com/999843/OCR-Snip/releases/latest) — universal（Apple Silicon + Intel），需要 macOS 13+
+👉 [**最新版本**](https://github.com/999843/PinShot/releases/latest) — universal（Apple Silicon + Intel），需要 macOS 13+
 
-解压后把 `OCR Snip.app` 拖进「应用程序」，然后**在终端执行一次**：
+解压后把 `PinShot.app` 拖进「应用程序」，然后**在终端执行一次**：
 
 ```bash
-xattr -dr com.apple.quarantine "/Applications/OCR Snip.app"
+xattr -dr com.apple.quarantine "/Applications/PinShot.app"
 ```
 
 这一步不能省：本 App 未经 Apple 公证（公证要 99 美元/年的开发者账号，自用工具不值当），
@@ -37,7 +37,7 @@ xattr -dr com.apple.quarantine "/Applications/OCR Snip.app"
 ./build.sh --universal  # arm64 + x86_64 胖二进制
 ```
 
-产物在 `build/OCR Snip.app`，拖进 `/Applications` 即可。
+产物在 `build/PinShot.app`，拖进 `/Applications` 即可。
 
 打 tag 会触发 GitHub Actions 自动构建并发布 Release：
 
@@ -51,7 +51,7 @@ git tag v0.3.0 && git push origin v0.3.0
 ./test.sh
 ```
 
-不需要 GUI 会话、不联网、**不改动系统设置**（不会真的注册登录项）。57 条断言，分四组：
+不需要 GUI 会话、不联网、**不改动系统设置**（不会真的注册登录项），也不碰系统剪贴板。122 条断言，分七组：
 
 | 分组 | 覆盖内容 |
 |---|---|
@@ -59,20 +59,42 @@ git tag v0.3.0 && git push origin v0.3.0
 | `HotKeyConfig` | 合法性判定、显示名与修饰键顺序、Carbon 掩码转换、UserDefaults 往返 |
 | `ShortcutRecorderView` | 录制状态机：进出录制态、⌘ 组合的截获、`Esc` 取消、收尾幂等 |
 | `SettingsWindow` | 捕获后方框是否已显示新组合（「快捷键改不了」的回归点）、失败回滚、关窗收尾 |
+| `Annotation` | 拖拽生成形状（规整方向、丢弃误点）、撤销/恢复栈 |
+| `PinPlacement` | 四个方向拖框都能贴回原位、点选窗口与兜底位置 |
+| `Pin` | 合成鼠标/键盘事件驱动画布：画形状、写文字、⌘Z/⌘⇧Z、Esc 逐层退出、缩放后坐标不变；导出图逐像素检查标注位置；复制写进独立剪贴板验证 |
 
-后两组靠**离屏渲染**做：录制控件是 `NSView`，可以直接合成鼠标/键盘事件驱动，再把控件渲染成位图与参照控件逐字节比对。这类视图状态缺陷以前只能手点复现。参照控件必须挂进同一个窗口再渲染——`bitmapImageRepForCachingDisplay` 按视图的 backing scale 出图，游离的视图在 Retina 上会拿到 1x，比出来的像素数都不一样。
+界面相关的几组靠**离屏渲染**做：录制控件是 `NSView`，可以直接合成鼠标/键盘事件驱动，再把控件渲染成位图与参照控件逐字节比对。这类视图状态缺陷以前只能手点复现。参照控件必须挂进同一个窗口再渲染——`bitmapImageRepForCachingDisplay` 按视图的 backing scale 出图，游离的视图在 Retina 上会拿到 1x，比出来的像素数都不一样。
 
-**未覆盖**：真实的登录项注册（会改动系统设置，只能手动验证），以及深色模式下的外观。
+**未覆盖**：真实的登录项注册（会改动系统设置，只能手动验证）、深色模式下的外观，
+以及贴图的真实拖动、焦点切换、多显示器摆放（只能手测）。
 
 ## 使用
 
-按 **⌃⇧T**（默认，可在设置里改）→ 框选 → 结果窗弹出。
+按 **⌃⇧T**（默认，可在设置里改）→ 框选 → 截图变成贴图，钉在原位、置顶，下方带标注工具条。
+也可以点菜单栏图标选「截图」。
+
+**贴图**
+
+| 操作 | 作用 |
+|---|---|
+| 左键拖动 | 移动贴图（没选标注工具时） |
+| 滚轮 / 触控板滚动 | 以鼠标为中心缩放；中键点一下复原 |
+| 方向键 | 移动 1 点 |
+| 空格 | 显示 / 隐藏标注工具条 |
+| `⌘C` / `⌘S` | 复制 / 保存图片（带标注，原图分辨率） |
+| 双击、`Esc`、`⌘W` | 关闭贴图 |
+| 右键 | 菜单：取字、复制、保存、工具条、关闭 |
+
+**标注**：工具条上选矩形、椭圆、箭头或文字，左键拖动即画（文字是点一下再输入，`Enter` 确认）。
+`⌘Z` 撤销、`⌘⇧Z`（或 `⌘Y`）恢复。再点一次同一工具、按 `Esc` 或右键都能退出标注回到移动模式。
+`Esc` 逐层退出：先取消正在输入的文字，再退出工具，最后才关闭贴图。
+
+**取字**：工具条上的「取字」按钮（或右键菜单）对**原始截图**做识别，标注不会干扰结果，弹出确认窗：
 
 - 结果**可直接编辑**，改掉误识别再复制
 - **「合并段落」**：OCR 是按图像上的视觉行返回的，一段话会被切成好几行。点一下接回段落，`⌘Z` 可撤销。
   刻意做成手动按钮而不是自动执行——代码块、列表、表格需要保留换行，自动猜必然猜错
 - `Enter` 复制并关闭，`Esc` 取消
-- 也可以点菜单栏图标手动触发
 
 ## 设置
 
@@ -100,7 +122,7 @@ git tag v0.3.0 && git push origin v0.3.0
 
 ## 首次运行
 
-系统会要求**屏幕录制**权限：系统设置 → 隐私与安全性 → 屏幕录制，勾上 OCR Snip，然后**重启 App**。
+系统会要求**屏幕录制**权限：系统设置 → 隐私与安全性 → 屏幕录制，勾上 PinShot，然后**重启 App**。
 
 ## 让权限不再反复失效
 
@@ -109,17 +131,18 @@ git tag v0.3.0 && git push origin v0.3.0
 只在你还要继续改代码时才需要根治。做一张自签名证书即可：
 
 1. 打开「钥匙串访问」→ 菜单栏「钥匙串访问 → 证书助理 → 创建证书…」
-2. 名称填 **`OCR Snip Signing`**，身份类型「自签名根证书」，证书类型 **「代码签名」**
+2. 名称填 **`PinShot Signing`**，身份类型「自签名根证书」，证书类型 **「代码签名」**
 3. 创建完成后验证：`security find-identity -v -p codesigning` 应能看到它
 
 之后 `./build.sh` 会自动改用它签名（输出 `🔏 稳定证书签名`），权限跨重建保留。
-证书名想换的话，用 `OCRSNIP_SIGN_ID=你的名字 ./build.sh`。
+证书名想换的话，用 `PINSHOT_SIGN_ID=你的名字 ./build.sh`。
 
-**权限已经乱掉时的清理**：在系统设置 → 隐私与安全性 → 录屏与系统录音里，选中 OCR Snip 点 `−` 删除旧记录，再重启 App 重新授权一次。
+**权限已经乱掉时的清理**：在系统设置 → 隐私与安全性 → 录屏与系统录音里，选中 PinShot 点 `−` 删除旧记录，再重启 App 重新授权一次。
 
 ## 其他限制
 
-- 不做长截图、不做标注 —— 那是 Snipaste 的活。
+- 不做长截图、马赛克、画笔、取色、贴图旋转/透明度 —— 第一版只做最常用的矩形、椭圆、箭头、文字，固定红色。
+- 按空格切到「窗口截图」模式时拿不到框选位置，贴图会出现在点击处附近，而不是原位。
 
 ## 改配置
 
@@ -145,14 +168,22 @@ Sources/
 ├── ScreenCapture.swift        调用 screencapture -i
 ├── TextRecognizer.swift       Vision OCR
 ├── TextCleanup.swift          段落合并
-└── ResultWindow.swift         确认窗
+├── ResultWindow.swift         取字确认窗
+├── PinPlacement.swift         记录框选位置（轮询鼠标）+ 贴图摆放
+├── PinController.swift        贴图窗口：移动、缩放、复制、保存、关闭
+├── PinCanvasView.swift        贴图画布：底图 + 标注绘制、鼠标键盘交互
+├── PinToolbar.swift           标注工具条
+├── Annotation.swift           标注模型 + 撤销栈（纯值类型）
+└── AnnotationRenderer.swift   标注绘制与「截图 + 标注」合成
 
 Tests/                         单元测试，不进 App 产物
 ├── main.swift                 极简断言框架 + 运行器
 ├── TestTextCleanup.swift
 ├── TestHotKeyConfig.swift
 ├── TestShortcutRecorder.swift
-└── TestSettingsWindow.swift
+├── TestSettingsWindow.swift
+├── TestAnnotation.swift       标注模型 + 贴图摆放
+└── TestPin.swift              贴图交互与导出
 
 build.sh                       构建 App
 test.sh                        跑测试（./test.sh）

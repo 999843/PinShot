@@ -134,8 +134,8 @@ final class ResultWindow: NSObject, NSWindowDelegate {
 
     @objc private func dismiss() {
         window?.orderOut(nil)
-        // 交还焦点，免得挡住刚才在用的 App
-        NSApp.hide(nil)
+        // 交还焦点，免得挡住刚才在用的 App。不能直接 NSApp.hide：会把贴图一起藏掉
+        FocusHandoff.relinquish()
     }
 
     private func updateCount() {

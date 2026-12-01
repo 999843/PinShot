@@ -1,5 +1,5 @@
 <svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-  <!-- OCR Snip 应用图标。语义与菜单栏的 text.viewfinder 一致：取景框 + 文字行。
+  <!-- PinShot 应用图标。语义与菜单栏的 text.viewfinder 一致：取景框 + 文字行。
        画布 1024，内容区 824 居中（macOS 图标惯例留白），圆角按 Big Sur 比例。 -->
   <defs>
     <linearGradient id="background" x1="0" y1="0" x2="0" y2="1">

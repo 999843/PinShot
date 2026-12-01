@@ -6,7 +6,7 @@ enum ScreenCapture {
     /// - Note: 阻塞直到用户完成框选，必须在后台线程调用。
     static func interactiveRegion() -> URL? {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("ocr-snip-\(UUID().uuidString).png")
+            .appendingPathComponent("pinshot-\(UUID().uuidString).png")
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")

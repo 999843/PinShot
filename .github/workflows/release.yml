@@ -21,17 +21,17 @@ jobs:
 
       - name: 打包
         run: |
-          ditto -c -k --keepParent "build/OCR Snip.app" "OCR-Snip.zip"
-          shasum -a 256 OCR-Snip.zip > OCR-Snip.zip.sha256
-          cat OCR-Snip.zip.sha256
+          ditto -c -k --keepParent "build/PinShot.app" "PinShot.zip"
+          shasum -a 256 PinShot.zip > PinShot.zip.sha256
+          cat PinShot.zip.sha256
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: OCR-Snip
+          name: PinShot
           path: |
-            OCR-Snip.zip
-            OCR-Snip.zip.sha256
+            PinShot.zip
+            PinShot.zip.sha256
 
       - name: 拼接 release notes
         if: startsWith(github.ref, 'refs/tags/v')
@@ -50,6 +50,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" OCR-Snip.zip OCR-Snip.zip.sha256 \
-            --title "OCR Snip $GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" PinShot.zip PinShot.zip.sha256 \
+            --title "PinShot $GITHUB_REF_NAME" \
             --notes-file notes.md

@@ -1,11 +1,11 @@
 #!/bin/bash
-# 构建 OCR Snip.app。只依赖 Command Line Tools，不需要完整 Xcode。
+# 构建 PinShot.app。只依赖 Command Line Tools，不需要完整 Xcode。
 # 用法: ./build.sh [--universal]
 #   默认只编译当前架构（本机开发快）；--universal 出 arm64 + x86_64 胖二进制（发布用）。
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="build/OCR Snip.app"
+APP="build/PinShot.app"
 MACOS="$APP/Contents/MacOS"
 DEPLOY_TARGET="macosx13.0"
 
@@ -21,13 +21,13 @@ compile() { # $1=arch $2=输出路径
 }
 
 if [ "${1:-}" = "--universal" ]; then
-	compile arm64 "$MACOS/OCRSnip-arm64"
-	compile x86_64 "$MACOS/OCRSnip-x86_64"
-	lipo -create -output "$MACOS/OCRSnip" "$MACOS/OCRSnip-arm64" "$MACOS/OCRSnip-x86_64"
-	rm "$MACOS/OCRSnip-arm64" "$MACOS/OCRSnip-x86_64"
-	echo "📦 universal: $(lipo -archs "$MACOS/OCRSnip")"
+	compile arm64 "$MACOS/PinShot-arm64"
+	compile x86_64 "$MACOS/PinShot-x86_64"
+	lipo -create -output "$MACOS/PinShot" "$MACOS/PinShot-arm64" "$MACOS/PinShot-x86_64"
+	rm "$MACOS/PinShot-arm64" "$MACOS/PinShot-x86_64"
+	echo "📦 universal: $(lipo -archs "$MACOS/PinShot")"
 else
-	compile "$(uname -m)" "$MACOS/OCRSnip"
+	compile "$(uname -m)" "$MACOS/PinShot"
 fi
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"
@@ -40,7 +40,7 @@ cp Icon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 # TCC 对 ad-hoc 签名按 cdhash 认人，每次重建都算「新 App」，屏幕录制权限随之失效。
 # 用一张自签名证书就能让签名身份稳定下来，跨重建保留授权。见 README。
-SIGN_ID="${OCRSNIP_SIGN_ID:-OCR Snip Signing}"
+SIGN_ID="${PINSHOT_SIGN_ID:-PinShot Signing}"
 
 if security find-identity -v -p codesigning 2>/dev/null | grep -qF "$SIGN_ID"; then
 	codesign --force --sign "$SIGN_ID" "$APP"

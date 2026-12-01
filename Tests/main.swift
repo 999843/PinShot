@@ -32,6 +32,10 @@ group("TextCleanup 段落合并") { testTextCleanup() }
 group("HotKeyConfig 快捷键模型") { testHotKeyConfig() }
 group("ShortcutRecorderView 录制状态机") { testShortcutRecorder() }
 group("SettingsWindow 显示刷新") { testSettingsWindow() }
+group("Annotation 标注模型") { testAnnotationModel() }
+group("PinPlacement 贴图摆放") { testPinPlacement() }
+// 放最后：关闭贴图会交还焦点（hide/deactivate），不影响前面的窗口测试
+group("Pin 贴图交互与导出") { testPin() }
 
 print("")
 if failedCount > 0 {

@@ -1,0 +1,240 @@
+import AppKit
+import UniformTypeIdentifiers
+
+/// 贴图窗口：无边框、置顶，可以被点成 key 接收键盘。
+final class PinWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// 一张贴图：窗口 + 画布 + 工具条，管移动、缩放、关闭和导出。
+final class PinController: NSObject {
+    let window: PinWindow
+    let canvas: PinCanvasView
+    /// 原始截图（不含标注）。取字用它，标注不能干扰识别。
+    let image: CGImage
+    let pointSize: NSSize
+
+    let toolbar = PinToolbar()
+    private(set) var isToolbarVisible = false
+
+    var onClose: ((PinController) -> Void)?
+    var onRecognize: ((CGImage) -> Void)?
+
+    static let maxZoom: CGFloat = 8
+
+    init(image: CGImage, pointSize: NSSize, frame: NSRect) {
+        self.image = image
+        self.pointSize = pointSize
+        window = PinWindow(
+            contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false
+        )
+        canvas = PinCanvasView(
+            image: NSImage(cgImage: image, size: pointSize), imageSize: pointSize
+        )
+        super.init()
+
+        window.level = .floating
+        window.hasShadow = true
+        window.isReleasedWhenClosed = false
+        // 截的是全屏 App 的内容时，贴图也要能出现在那个全屏空间里
+        window.collectionBehavior = [.fullScreenAuxiliary]
+        window.delegate = self
+
+        canvas.autoresizingMask = [.width, .height]
+        window.contentView = canvas
+        canvas.actions = self
+        canvas.onToolChange = { [weak self] in self?.toolbar.setSelectedTool($0) }
+        canvas.onDocumentChange = { [weak self] in self?.refreshUndoState() }
+        toolbar.onAction = { [weak self] in self?.handle($0) }
+        refreshUndoState()
+    }
+
+    /// 刚截完图多半要马上标注或取字，所以工具条默认就打开；空格可收起
+    func show() {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(canvas)
+        setToolbarVisible(true)
+    }
+
+    /// 合成后的图（截图 + 标注，原图分辨率）
+    func compositeImage() -> CGImage? {
+        canvas.commitText()
+        return AnnotationRenderer.composite(
+            image: image, pointSize: pointSize, items: canvas.document.items
+        )
+    }
+
+    @discardableResult
+    func copy(to pasteboard: NSPasteboard) -> Bool {
+        guard let composite = compositeImage() else { return false }
+        let rep = NSBitmapImageRep(cgImage: composite)
+        rep.size = pointSize // 带上 DPI，粘到别处不会按像素数放大一倍
+        guard let png = rep.representation(using: .png, properties: [:]),
+              let tiff = rep.tiffRepresentation else { return false }
+
+        pasteboard.clearContents()
+        let item = NSPasteboardItem()
+        item.setData(png, forType: .png)
+        item.setData(tiff, forType: .tiff)
+        return pasteboard.writeObjects([item])
+    }
+
+    // MARK: - 工具条
+
+    private func handle(_ action: PinToolbar.Action) {
+        switch action {
+        case .tool(let tool): canvas.tool = canvas.tool == tool ? nil : tool
+        case .undo: canvas.undo()
+        case .redo: canvas.redo()
+        case .recognize: pinRecognize()
+        case .copy: pinCopy()
+        case .save: pinSave()
+        case .close: pinClose()
+        }
+        // 点工具条不会让贴图失去 key，但保险起见把键盘焦点拉回画布
+        if action != .close, !canvas.isEditingText { window.makeFirstResponder(canvas) }
+    }
+
+    private func refreshUndoState() {
+        toolbar.setUndoState(canUndo: canvas.document.canUndo, canRedo: canvas.document.canRedo)
+    }
+
+    func setToolbarVisible(_ visible: Bool) {
+        isToolbarVisible = visible
+        if visible {
+            positionToolbar()
+            window.addChildWindow(toolbar.window, ordered: .above)
+        } else {
+            canvas.tool = nil // 收起工具条即退出标注，和 Snipaste 一致
+            window.removeChildWindow(toolbar.window)
+            toolbar.window.orderOut(nil)
+        }
+    }
+
+    /// 默认贴在贴图下方右对齐；下方放不下就放上方，上下都放不下就叠在贴图底部内侧
+    private func positionToolbar() {
+        let size = toolbar.window.frame.size
+        let pin = window.frame
+        let gap: CGFloat = 6
+        let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? pin
+
+        var y = pin.minY - gap - size.height
+        if y < visible.minY {
+            y = pin.maxY + gap
+            if y + size.height > visible.maxY { y = pin.minY + gap }
+        }
+        let x = max(visible.minX, min(pin.maxX - size.width, visible.maxX - size.width))
+        toolbar.window.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+}
+
+// MARK: - 画布动作
+
+extension PinController: PinCanvasActions {
+    func pinClose() {
+        canvas.cancelText()
+        setToolbarVisible(false)
+        window.orderOut(nil)
+        onClose?(self)
+        FocusHandoff.relinquish()
+    }
+
+    func pinCopy() {
+        copy(to: .general)
+    }
+
+    func pinSave() {
+        guard let composite = compositeImage() else { return }
+        let rep = NSBitmapImageRep(cgImage: composite)
+        rep.size = pointSize
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "PinShot \(formatter.string(from: Date())).png"
+
+        NSApp.activate(ignoringOtherApps: true)
+        let response = panel.runModal()
+        window.makeKeyAndOrderFront(nil)
+        guard response == .OK, let url = panel.url else { return }
+
+        do {
+            try png.write(to: url)
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.runModal()
+        }
+    }
+
+    func pinRecognize() {
+        onRecognize?(image)
+    }
+
+    func pinToggleToolbar() {
+        setToolbarVisible(!isToolbarVisible)
+    }
+
+    /// 以鼠标所在点为中心缩放：缩放前后鼠标下面还是图上同一个位置
+    func pinZoom(by factor: CGFloat, anchor: NSPoint) {
+        let current = window.frame
+        let currentZoom = current.width / pointSize.width
+        // 下限保证缩到最小也还剩 24pt 能点得到
+        let minZoom = min(1, 24 / min(pointSize.width, pointSize.height))
+        let newZoom = max(minZoom, min(currentZoom * factor, Self.maxZoom))
+        guard abs(newZoom - currentZoom) > 0.0001 else { return }
+        setZoom(newZoom, anchor: anchor)
+    }
+
+    func pinResetZoom() {
+        let center = NSPoint(x: window.frame.width / 2, y: window.frame.height / 2)
+        setZoom(1, anchor: center)
+    }
+
+    private func setZoom(_ zoom: CGFloat, anchor: NSPoint) {
+        canvas.commitText()
+        let current = window.frame
+        let size = NSSize(width: pointSize.width * zoom, height: pointSize.height * zoom)
+        let fx = anchor.x / current.width, fy = anchor.y / current.height
+        let origin = NSPoint(
+            x: current.minX + anchor.x - fx * size.width,
+            y: current.minY + anchor.y - fy * size.height
+        )
+        window.setFrame(NSRect(origin: origin, size: size), display: true)
+    }
+
+    func pinNudge(dx: CGFloat, dy: CGFloat) {
+        var origin = window.frame.origin
+        origin.x += dx
+        origin.y += dy
+        window.setFrameOrigin(origin)
+    }
+}
+
+extension PinController: NSWindowDelegate {
+    func windowDidResize(_ notification: Notification) {
+        if isToolbarVisible { positionToolbar() }
+    }
+}
+
+/// 窗口关掉后把焦点交还给之前在用的 App。
+enum FocusHandoff {
+    /// - 还有设置窗/结果窗开着：把焦点给它
+    /// - 只剩贴图：只交出前台、不能 hide——hide 会把所有贴图一起藏掉
+    /// - 什么都不剩：hide，系统自动激活上一个 App
+    static func relinquish() {
+        let open = NSApp.windows.filter {
+            $0.isVisible && ($0 is PinWindow || $0.styleMask.contains(.titled))
+        }
+        if let regular = open.first(where: { !($0 is PinWindow) }) {
+            regular.makeKeyAndOrderFront(nil)
+        } else if open.isEmpty {
+            NSApp.hide(nil)
+        } else {
+            NSApp.deactivate()
+        }
+    }
+}

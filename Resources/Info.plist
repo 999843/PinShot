@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>OCR Snip</string>
+	<string>PinShot</string>
 	<key>CFBundleDisplayName</key>
-	<string>OCR Snip</string>
+	<string>PinShot</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.wsz.ocr-snip</string>
+	<string>com.wsz.pinshot</string>
 	<key>CFBundleExecutable</key>
-	<string>OCRSnip</string>
+	<string>PinShot</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>
