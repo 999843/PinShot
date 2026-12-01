@@ -192,4 +192,58 @@ func testPin() {
     canvas.handleEscape()
     eq(closed, 1, "无工具时 Esc 关闭贴图")
     eq(pin.window.isVisible, false, "关闭后窗口不可见")
+
+    testCopyCloses(image: image, pointSize: pointSize)
+}
+
+/// 复制即关闭：⌘C、回车、工具条按钮三个入口都要复制成功并关掉贴图
+private func testCopyCloses(image: CGImage, pointSize: NSSize) {
+    func makePin() -> (PinController, NSPasteboard, () -> Int) {
+        let pin = PinController(
+            image: image, pointSize: pointSize,
+            frame: NSRect(origin: NSPoint(x: 300, y: 300), size: pointSize))
+        let board = NSPasteboard(name: NSPasteboard.Name("pinshot-test-\(UUID().uuidString)"))
+        pin.pasteboard = board
+        var closed = 0
+        pin.onClose = { _ in closed += 1 }
+        pin.window.orderFront(nil)
+        return (pin, board, { closed })
+    }
+
+    let returnKey = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false,
+        keyCode: UInt16(kVK_Return))!
+
+    let entries: [(String, (PinController) -> Void)] = [
+        ("⌘C", { _ = $0.canvas.performKeyEquivalent(with: commandKey("c")) }),
+        ("回车", { $0.canvas.keyDown(with: returnKey) }),
+        ("工具条复制按钮", { pin in
+            allSubviews(of: pin.toolbar.window.contentView!)
+                .compactMap { $0 as? NSButton }
+                .first { $0.toolTip?.hasPrefix("复制") == true }?
+                .performClick(nil)
+        }),
+    ]
+    for (name, trigger) in entries {
+        let (pin, board, closedCount) = makePin()
+        trigger(pin)
+        check(board.data(forType: .png) != nil, "\(name) 复制了图片")
+        eq(closedCount(), 1, "\(name) 复制后关闭贴图")
+        eq(pin.window.isVisible, false, "\(name) 复制后窗口不可见")
+        board.releaseGlobally()
+    }
+
+    // 输入标注文字时回车只确认文字，不能顺手把贴图复制关掉
+    let (pin, board, closedCount) = makePin()
+    pin.canvas.tool = .text
+    pin.canvas.mouseDown(with: mouse(.leftMouseDown, 20, 40))
+    if let field = pin.canvas.subviews.compactMap({ $0 as? NSTextField }).first {
+        field.stringValue = "备注"
+        _ = pin.canvas.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+    }
+    eq(pin.canvas.document.items.count, 1, "输入中回车确认文字")
+    eq(closedCount(), 0, "输入中回车不触发复制关闭")
+    check(board.data(forType: .png) == nil, "输入中回车不写剪贴板")
+    board.releaseGlobally()
 }

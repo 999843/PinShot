@@ -168,6 +168,8 @@ final class PinCanvasView: NSView {
     override func keyDown(with event: NSEvent) {
         switch Int(event.keyCode) {
         case kVK_Escape: handleEscape()
+        // 回车 = 复制并关闭。输入标注文字时回车被输入框先拿走（确认文字），不会走到这里
+        case kVK_Return, kVK_ANSI_KeypadEnter: actions?.pinCopy()
         case kVK_Space: actions?.pinToggleToolbar()
         case kVK_LeftArrow: actions?.pinNudge(dx: -1, dy: 0)
         case kVK_RightArrow: actions?.pinNudge(dx: 1, dy: 0)
@@ -229,7 +231,7 @@ final class PinCanvasView: NSView {
             menu.addItem(item)
         }
         add("取字") { [weak self] in self?.actions?.pinRecognize() }
-        add("复制", "c") { [weak self] in self?.actions?.pinCopy() }
+        add("复制并关闭", "c") { [weak self] in self?.actions?.pinCopy() }
         add("保存…", "s") { [weak self] in self?.actions?.pinSave() }
         menu.addItem(.separator())
         let toolbarTitle = actions?.isToolbarVisible == true ? "隐藏标注工具条" : "显示标注工具条"

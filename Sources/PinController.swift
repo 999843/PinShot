@@ -19,6 +19,8 @@ final class PinController: NSObject {
     private(set) var isToolbarVisible = false
 
     var onClose: ((PinController) -> Void)?
+    /// 复制的目标剪贴板。测试换成独立剪贴板，避免覆盖用户的系统剪贴板
+    var pasteboard: NSPasteboard = .general
     var onRecognize: ((CGImage) -> Void)?
 
     static let maxZoom: CGFloat = 8
@@ -94,7 +96,7 @@ final class PinController: NSObject {
         case .close: pinClose()
         }
         // 点工具条不会让贴图失去 key，但保险起见把键盘焦点拉回画布
-        if action != .close, !canvas.isEditingText { window.makeFirstResponder(canvas) }
+        if window.isVisible, !canvas.isEditingText { window.makeFirstResponder(canvas) }
     }
 
     private func refreshUndoState() {
@@ -141,8 +143,10 @@ extension PinController: PinCanvasActions {
         FocusHandoff.relinquish()
     }
 
+    /// 复制即带走：复制成功就关掉贴图。截图标注完复制，几乎都是要贴到别处去，
+    /// 留在屏幕上反而碍事；贴图消失本身也是「已复制」的反馈。复制失败则保留贴图。
     func pinCopy() {
-        copy(to: .general)
+        if copy(to: pasteboard) { pinClose() }
     }
 
     func pinSave() {

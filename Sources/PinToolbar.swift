@@ -64,7 +64,7 @@ final class PinToolbar: NSObject {
         views += [undo, redo, ToolbarSeparator()]
         views += [
             makeButton("text.viewfinder", "取字：识别图中文字", .recognize),
-            makeButton("doc.on.doc", "复制图片 ⌘C", .copy),
+            makeButton("doc.on.doc", "复制并关闭 ⌘C / ↩", .copy),
             makeButton("square.and.arrow.down", "保存 ⌘S", .save),
             ToolbarSeparator(),
             makeButton("xmark", "关闭 Esc", .close),
