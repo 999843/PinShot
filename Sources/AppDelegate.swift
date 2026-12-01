@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func buildStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(
-            systemSymbolName: "text.viewfinder", accessibilityDescription: "PinShot"
+            systemSymbolName: "pin", accessibilityDescription: "PinShot"
         )
 
         let menu = NSMenu()
