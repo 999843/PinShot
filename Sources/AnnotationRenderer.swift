@@ -1,8 +1,21 @@
 import AppKit
 
-/// 第一版固定样式：红色、固定线宽和字号。
+extension AnnotationColor {
+    /// 固定的 sRGB 值，不随浅色/深色模式变：屏幕上看到的和导出的图必须是同一个颜色
+    var nsColor: NSColor {
+        switch self {
+        case .red: return NSColor(srgbRed: 1, green: 0.231, blue: 0.188, alpha: 1)    // #FF3B30
+        case .yellow: return NSColor(srgbRed: 1, green: 0.8, blue: 0, alpha: 1)        // #FFCC00
+        case .green: return NSColor(srgbRed: 0.204, green: 0.78, blue: 0.349, alpha: 1) // #34C759
+        case .blue: return NSColor(srgbRed: 0, green: 0.478, blue: 1, alpha: 1)        // #007AFF
+        case .black: return NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+        case .white: return NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+        }
+    }
+}
+
+/// 线宽和字号固定，颜色由每个标注自带。
 enum AnnotationStyle {
-    static let color = NSColor.systemRed
     static let lineWidth: CGFloat = 3
     static let fontSize: CGFloat = 18
 
@@ -10,22 +23,22 @@ enum AnnotationStyle {
         .systemFont(ofSize: fontSize * scale, weight: .semibold)
     }
 
-    static var textAttributes: [NSAttributedString.Key: Any] {
-        [.font: font(), .foregroundColor: color]
+    static func textAttributes(_ color: AnnotationColor) -> [NSAttributedString.Key: Any] {
+        [.font: font(), .foregroundColor: color.nsColor]
     }
 }
 
 enum AnnotationRenderer {
     /// 画到当前 NSGraphicsContext。调用方负责把坐标系换成图像点坐标。
-    static func draw(_ items: [Annotation]) {
-        items.forEach(draw)
+    static func draw(_ items: [StyledAnnotation]) {
+        for item in items { draw(item.shape, color: item.color) }
     }
 
-    static func draw(_ annotation: Annotation) {
-        AnnotationStyle.color.setStroke()
-        AnnotationStyle.color.setFill()
+    static func draw(_ shape: Annotation, color: AnnotationColor) {
+        color.nsColor.setStroke()
+        color.nsColor.setFill()
 
-        switch annotation {
+        switch shape {
         case .rectangle(let rect):
             stroke(NSBezierPath(rect: rect))
         case .ellipse(let rect):
@@ -34,11 +47,12 @@ enum AnnotationRenderer {
             drawArrow(from: from, to: to)
         case .text(let string, let origin):
             let text = string as NSString
-            let size = text.size(withAttributes: AnnotationStyle.textAttributes)
+            let attributes = AnnotationStyle.textAttributes(color)
+            let size = text.size(withAttributes: attributes)
             // origin 是左上角；非翻转坐标系里 draw(at:) 要的是左下角
             text.draw(
                 at: NSPoint(x: origin.x, y: origin.y - size.height),
-                withAttributes: AnnotationStyle.textAttributes
+                withAttributes: attributes
             )
         }
     }
@@ -79,7 +93,7 @@ enum AnnotationRenderer {
 
     /// 按原图分辨率合成「截图 + 标注」，用于复制和保存。
     /// - Parameter pointSize: 原图的点尺寸（像素 ÷ 截图时屏幕的缩放比）
-    static func composite(image: CGImage, pointSize: NSSize, items: [Annotation]) -> CGImage? {
+    static func composite(image: CGImage, pointSize: NSSize, items: [StyledAnnotation]) -> CGImage? {
         let colorSpace = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
             ?? CGColorSpace(name: CGColorSpace.sRGB)
         guard let colorSpace,

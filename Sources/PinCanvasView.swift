@@ -24,6 +24,7 @@ final class PinCanvasView: NSView {
 
     weak var actions: PinCanvasActions?
     var onToolChange: ((AnnotationTool?) -> Void)?
+    var onColorChange: ((AnnotationColor) -> Void)?
     var onDocumentChange: (() -> Void)?
 
     private(set) var document = AnnotationDocument() {
@@ -40,6 +41,15 @@ final class PinCanvasView: NSView {
             cancelDraft()
             window?.invalidateCursorRects(for: self)
             onToolChange?(tool)
+        }
+    }
+
+    /// 接下来画的标注用的颜色。正在输入的文字也跟着变
+    var color: AnnotationColor = .red {
+        didSet {
+            guard color != oldValue else { return }
+            textField?.textColor = color.nsColor
+            onColorChange?(color)
         }
     }
 
@@ -75,7 +85,7 @@ final class PinCanvasView: NSView {
         transform.scale(by: zoom)
         transform.concat()
         AnnotationRenderer.draw(document.items)
-        if let draft { AnnotationRenderer.draw(draft) }
+        if let draft { AnnotationRenderer.draw(draft, color: color) }
         NSGraphicsContext.restoreGraphicsState()
 
         // 贴图刚出现时和底下的屏幕内容一模一样，靠这圈描边认出它是浮在上面的
@@ -133,7 +143,7 @@ final class PinCanvasView: NSView {
         guard let start = draftStart, let tool else { return }
         let shape = Annotation.shape(tool, from: start, to: imagePoint(event))
         cancelDraft()
-        if let shape { document.add(shape) }
+        if let shape { document.add(shape, color: color) }
     }
 
     /// 右键：先结束手头的标注，再退出工具，都没有才弹菜单
@@ -260,7 +270,7 @@ final class PinCanvasView: NSView {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = font
-        field.textColor = AnnotationStyle.color
+        field.textColor = color.nsColor
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.delegate = self
@@ -286,7 +296,7 @@ final class PinCanvasView: NSView {
         let text = field.stringValue
         endTextEditing(field)
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            document.add(.text(text, origin: textOrigin))
+            document.add(.text(text, origin: textOrigin), color: color)
         }
     }
 

@@ -66,14 +66,14 @@ func testPin() {
     // ——— 画形状 ———
     canvas.tool = .rectangle
     drag(canvas, from: NSPoint(x: 10, y: 10), to: NSPoint(x: 60, y: 40))
-    eq(canvas.document.items, [.rectangle(CGRect(x: 10, y: 10, width: 50, height: 30))],
+    eq(canvas.document.items.map(\.shape), [.rectangle(CGRect(x: 10, y: 10, width: 50, height: 30))],
        "选了矩形工具后拖动画出矩形")
     drag(canvas, from: NSPoint(x: 10, y: 10), to: NSPoint(x: 11, y: 11))
     eq(canvas.document.items.count, 1, "误点不产生标注")
 
     // ——— ⌘ 快捷键 ———
     eq(canvas.performKeyEquivalent(with: commandKey("z")), true, "⌘Z 被贴图接住")
-    eq(canvas.document.items, [], "⌘Z 撤销")
+    eq(canvas.document.items.map(\.shape), [], "⌘Z 撤销")
     _ = canvas.performKeyEquivalent(with: commandKey("z", shift: true))
     eq(canvas.document.items.count, 1, "⌘⇧Z 恢复")
     canvas.undo()
@@ -93,7 +93,7 @@ func testPin() {
     } else {
         check(false, "文字工具点击后没有出现输入框")
     }
-    eq(canvas.document.items.last, .text("看这里", origin: CGPoint(x: 20, y: 40)), "文字落成标注")
+    eq(canvas.document.items.last?.shape, .text("看这里", origin: CGPoint(x: 20, y: 40)), "文字落成标注")
     eq(canvas.isEditingText, false, "提交后退出输入")
 
     canvas.mouseDown(with: mouse(.leftMouseDown, 50, 20))
@@ -120,7 +120,7 @@ func testPin() {
     canvas.tool = .arrow
     drag(canvas, from: NSPoint(x: 20, y: 20), to: NSPoint(x: 120, y: 80))
     eq(canvas.document.items.count, before + 1, "放大后照样能画")
-    eq(canvas.document.items.last, .arrow(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 60, y: 40)),
+    eq(canvas.document.items.last?.shape, .arrow(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 60, y: 40)),
        "放大后画的标注按原图坐标存")
 
     // 放大状态下离屏渲染，箭头杆中点应该是红的
@@ -181,6 +181,26 @@ func testPin() {
     eq(canvas.tool, nil, "再点一次取消选中")
     eq(button("撤销 ⌘Z")?.isEnabled, true, "有标注时撤销按钮可用")
     eq(button("恢复 ⌘⇧Z")?.isEnabled, false, "没撤销过时恢复按钮不可用")
+
+    // ——— 颜色 ———
+    eq(canvas.color, .red, "新贴图默认红色")
+    eq(canvas.document.items.first?.color, .red, "默认画出来是红色")
+    check(button("颜色") != nil, "工具条有颜色按钮")
+    pin.toolbar.chooseColor(.blue)
+    eq(canvas.color, .blue, "从工具条选颜色后画布用新颜色")
+    canvas.tool = .rectangle
+    drag(canvas, from: NSPoint(x: 80, y: 5), to: NSPoint(x: 95, y: 45))
+    canvas.tool = nil
+    eq(canvas.document.items.last?.color, .blue, "之后画的标注是新颜色")
+    eq(canvas.document.items.first?.color, .red, "已经画好的标注不变色")
+    if let image = pin.compositeImage() {
+        // 蓝色矩形左边线 x=80pt → 160px，取 y=10pt → 20px
+        let rep = NSBitmapImageRep(cgImage: image)
+        let c = rep.colorAt(x: 160, y: rep.pixelsHigh - 1 - 20)?.usingColorSpace(.sRGB)
+        check((c?.blueComponent ?? 0) > 0.8 && (c?.redComponent ?? 1) < 0.3, "导出图里按标注自己的颜色画")
+    }
+    canvas.color = .green
+    eq(pin.toolbar.selectedColor, .green, "画布颜色变了工具条跟着变")
 
     pin.setToolbarVisible(true)
     canvas.tool = .arrow

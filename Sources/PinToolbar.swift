@@ -3,7 +3,7 @@ import AppKit
 /// 贴图下方的标注工具条。作为贴图窗口的子窗口，跟着贴图一起移动。
 final class PinToolbar: NSObject {
     enum Action: Equatable {
-        case tool(AnnotationTool), undo, redo, recognize, copy, save, close
+        case tool(AnnotationTool), color(AnnotationColor), undo, redo, recognize, copy, save, close
     }
 
     var onAction: ((Action) -> Void)?
@@ -13,6 +13,8 @@ final class PinToolbar: NSObject {
     private var toolButtons: [AnnotationTool: ToolbarButton] = [:]
     private var undoButton: ToolbarButton?
     private var redoButton: ToolbarButton?
+    private var colorButton: ToolbarButton?
+    private(set) var selectedColor: AnnotationColor = .red
 
     override init() {
         window = ToolbarWindow(
@@ -26,6 +28,17 @@ final class PinToolbar: NSObject {
         for (candidate, button) in toolButtons {
             button.isSelectedTool = candidate == tool
         }
+    }
+
+    func setColor(_ color: AnnotationColor) {
+        selectedColor = color
+        colorButton?.swatch = color.nsColor
+    }
+
+    /// 从颜色菜单选了一种颜色（测试直接调它，不弹菜单）
+    func chooseColor(_ color: AnnotationColor) {
+        setColor(color)
+        onAction?(.color(color))
     }
 
     func setUndoState(canUndo: Bool, canRedo: Bool) {
@@ -56,6 +69,14 @@ final class PinToolbar: NSObject {
             toolButtons[tool] = button
             views.append(button)
         }
+        let color = ToolbarButton(symbol: "paintbrush.pointed", accessibility: "颜色")
+        color.swatch = selectedColor.nsColor
+        color.toolTip = "颜色"
+        color.target = self
+        color.action = #selector(showColorMenu(_:))
+        colorButton = color
+        views.append(color)
+
         views.append(ToolbarSeparator())
         let undo = makeButton("arrow.uturn.backward", "撤销 ⌘Z", .undo)
         let redo = makeButton("arrow.uturn.forward", "恢复 ⌘⇧Z", .redo)
@@ -109,6 +130,41 @@ final class PinToolbar: NSObject {
     @objc private func clicked(_ sender: NSButton) {
         guard let action = actions[ObjectIdentifier(sender)] else { return }
         onAction?(action)
+    }
+
+    // MARK: - 颜色菜单
+
+    @objc private func showColorMenu(_ sender: NSButton) {
+        let menu = NSMenu()
+        for (index, color) in AnnotationColor.allCases.enumerated() {
+            let item = NSMenuItem(title: color.title, action: #selector(colorPicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.image = Self.swatchImage(color.nsColor)
+            item.state = color == selectedColor ? .on : .off
+            menu.addItem(item)
+        }
+        // 菜单左上角贴着按钮下沿弹出（非翻转坐标，按钮下方是负 y）
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: sender)
+    }
+
+    @objc private func colorPicked(_ sender: NSMenuItem) {
+        let all = AnnotationColor.allCases
+        guard all.indices.contains(sender.tag) else { return }
+        chooseColor(all[sender.tag])
+    }
+
+    /// 菜单里的色块：实心圆 + 一圈淡描边，白色在浅色菜单上也看得见
+    private static func swatchImage(_ color: NSColor) -> NSImage {
+        NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+            color.setFill()
+            circle.fill()
+            NSColor.labelColor.withAlphaComponent(0.25).setStroke()
+            circle.lineWidth = 1
+            circle.stroke()
+            return true
+        }
     }
 }
 
@@ -203,6 +259,11 @@ final class ToolbarButton: NSButton {
         didSet { needsDisplay = true }
     }
 
+    /// 设了就在图标下面画一条这个颜色的色条（颜色按钮），图标相应上移
+    var swatch: NSColor? {
+        didSet { needsDisplay = true }
+    }
+
     private let symbol: NSImage?
     private var isHovered = false {
         didSet { if isHovered != oldValue { needsDisplay = true } }
@@ -260,12 +321,29 @@ final class ToolbarButton: NSButton {
         let tint: NSColor = !isEnabled ? .tertiaryLabelColor
             : isSelectedTool ? .white : .labelColor
 
-        guard let symbol else { return }
-        let size = symbol.size
-        drawTinted(symbol, in: NSRect(
-            x: ((bounds.width - size.width) / 2).rounded(),
-            y: ((bounds.height - size.height) / 2).rounded(),
-            width: size.width, height: size.height), color: tint)
+        // 有色条时图标往上让出位置，图标 + 色条整体居中。NSButton 是翻转坐标（y 朝下）
+        let lift: CGFloat = swatch == nil ? 0 : (isFlipped ? -2 : 2)
+        if let symbol {
+            let size = symbol.size
+            drawTinted(symbol, in: NSRect(
+                x: ((bounds.width - size.width) / 2).rounded(),
+                y: ((bounds.height - size.height) / 2 + lift).rounded(),
+                width: size.width, height: size.height), color: tint)
+        }
+
+        if let swatch {
+            let bar = NSBezierPath(
+                roundedRect: NSRect(
+                    x: ((bounds.width - 14) / 2).rounded(), y: isFlipped ? bounds.height - 7 : 4,
+                    width: 14, height: 3),
+                xRadius: 1.5, yRadius: 1.5)
+            swatch.setFill()
+            bar.fill()
+            // 淡描边让白色色条在浅色毛玻璃上也有边界
+            NSColor.labelColor.withAlphaComponent(0.2).setStroke()
+            bar.lineWidth = 0.5
+            bar.stroke()
+        }
     }
 
     /// SF Symbol 是模板图，直接画出来是黑的；先画形状再用 sourceAtop 填色

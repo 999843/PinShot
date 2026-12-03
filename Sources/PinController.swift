@@ -47,6 +47,7 @@ final class PinController: NSObject {
         window.contentView = canvas
         canvas.actions = self
         canvas.onToolChange = { [weak self] in self?.toolbar.setSelectedTool($0) }
+        canvas.onColorChange = { [weak self] in self?.toolbar.setColor($0) }
         canvas.onDocumentChange = { [weak self] in self?.refreshUndoState() }
         toolbar.onAction = { [weak self] in self?.handle($0) }
         refreshUndoState()
@@ -88,6 +89,7 @@ final class PinController: NSObject {
     private func handle(_ action: PinToolbar.Action) {
         switch action {
         case .tool(let tool): canvas.tool = canvas.tool == tool ? nil : tool
+        case .color(let color): canvas.color = color
         case .undo: canvas.undo()
         case .redo: canvas.redo()
         case .recognize: pinRecognize()

@@ -33,23 +33,23 @@ func testAnnotationModel() {
     var doc = AnnotationDocument()
     eq(doc.canUndo, false, "新文档不可撤销")
     doc.undo()
-    eq(doc.items, [], "空栈撤销无副作用")
+    eq(doc.items.map(\.shape), [], "空栈撤销无副作用")
 
     doc.add(a)
     doc.add(b)
     doc.undo()
-    eq(doc.items, [a], "撤销去掉最后一个")
+    eq(doc.items.map(\.shape), [a], "撤销去掉最后一个")
     eq(doc.canRedo, true, "撤销后可恢复")
     doc.redo()
-    eq(doc.items, [a, b], "恢复加回来")
+    eq(doc.items.map(\.shape), [a, b], "恢复加回来")
 
     doc.undo()
     doc.add(c)
-    eq(doc.items, [a, c], "撤销后做新操作")
+    eq(doc.items.map(\.shape), [a, c], "撤销后做新操作")
     eq(doc.canRedo, false, "新操作清空恢复栈")
     doc.undo()
     doc.undo()
-    eq(doc.items, [], "连续撤销到底")
+    eq(doc.items.map(\.shape), [], "连续撤销到底")
     eq(doc.canUndo, false, "到底后不可再撤销")
 }
 
