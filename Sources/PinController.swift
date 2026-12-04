@@ -111,6 +111,7 @@ final class PinController: NSObject {
             positionToolbar()
             window.addChildWindow(toolbar.window, ordered: .above)
         } else {
+            toolbar.hidePalette()
             canvas.tool = nil // 收起工具条即退出标注，和 Snipaste 一致
             window.removeChildWindow(toolbar.window)
             toolbar.window.orderOut(nil)
@@ -178,6 +179,10 @@ extension PinController: PinCanvasActions {
 
     func pinRecognize() {
         onRecognize?(image)
+    }
+
+    func pinDismissPopover() -> Bool {
+        toolbar.hidePalette()
     }
 
     func pinToggleToolbar() {

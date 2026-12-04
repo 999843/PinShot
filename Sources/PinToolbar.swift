@@ -15,6 +15,7 @@ final class PinToolbar: NSObject {
     private var redoButton: ToolbarButton?
     private var colorButton: ToolbarButton?
     private(set) var selectedColor: AnnotationColor = .red
+    let palette = ColorPalette()
 
     override init() {
         window = ToolbarWindow(
@@ -22,6 +23,7 @@ final class PinToolbar: NSObject {
         )
         super.init()
         build()
+        palette.onPick = { [weak self] in self?.chooseColor($0) }
     }
 
     func setSelectedTool(_ tool: AnnotationTool?) {
@@ -35,7 +37,7 @@ final class PinToolbar: NSObject {
         colorButton?.swatch = color.nsColor
     }
 
-    /// 从颜色菜单选了一种颜色（测试直接调它，不弹菜单）
+    /// 从颜色面板选了一种颜色
     func chooseColor(_ color: AnnotationColor) {
         setColor(color)
         onAction?(.color(color))
@@ -73,7 +75,7 @@ final class PinToolbar: NSObject {
         color.swatch = selectedColor.nsColor
         color.toolTip = "颜色"
         color.target = self
-        color.action = #selector(showColorMenu(_:))
+        color.action = #selector(toggleColorPalette(_:))
         colorButton = color
         views.append(color)
 
@@ -128,48 +130,210 @@ final class PinToolbar: NSObject {
     }
 
     @objc private func clicked(_ sender: NSButton) {
+        hidePalette()
         guard let action = actions[ObjectIdentifier(sender)] else { return }
         onAction?(action)
     }
 
-    // MARK: - 颜色菜单
+    // MARK: - 颜色面板
 
-    @objc private func showColorMenu(_ sender: NSButton) {
-        let menu = NSMenu()
-        for (index, color) in AnnotationColor.allCases.enumerated() {
-            let item = NSMenuItem(title: color.title, action: #selector(colorPicked(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = index
-            item.image = Self.swatchImage(color.nsColor)
-            item.state = color == selectedColor ? .on : .off
-            menu.addItem(item)
+    var isPaletteVisible: Bool { palette.window.isVisible }
+
+    @objc private func toggleColorPalette(_ sender: NSButton) {
+        if isPaletteVisible {
+            hidePalette()
+            return
         }
-        // 菜单左上角贴着按钮下沿弹出（非翻转坐标，按钮下方是负 y）
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: sender)
+        guard let parent = window.parent else { return }
+        let anchor = window.convertToScreen(sender.convert(sender.bounds, to: nil))
+        // 工具条在贴图下方就往下弹，在上方就往上弹，都不挡贴图
+        let below = window.frame.midY < parent.frame.midY
+        palette.show(selected: selectedColor, anchor: anchor, toolbar: window, preferBelow: below)
     }
 
-    @objc private func colorPicked(_ sender: NSMenuItem) {
-        let all = AnnotationColor.allCases
-        guard all.indices.contains(sender.tag) else { return }
-        chooseColor(all[sender.tag])
+    /// 收起颜色面板；本来就没开返回 false
+    @discardableResult
+    func hidePalette() -> Bool {
+        guard isPaletteVisible else { return false }
+        palette.hide()
+        return true
+    }
+}
+
+/// 颜色面板：工具条外侧弹出的一排色块，和工具条同款毛玻璃。
+/// 不用 NSMenu：菜单没有过渡动画、会盖住工具条，而且列表形式选颜色要多看一眼文字。
+final class ColorPalette: NSObject {
+    let window: NSWindow
+    var onPick: ((AnnotationColor) -> Void)?
+
+    private var swatches: [AnnotationColor: ColorSwatch] = [:]
+    private var monitor: Any?
+    private var resignObserver: NSObjectProtocol?
+
+    override init() {
+        window = ToolbarWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        super.init()
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.level = .floating
+        window.isReleasedWhenClosed = false
+
+        let views: [NSView] = AnnotationColor.allCases.map { color in
+            let swatch = ColorSwatch(color: color)
+            swatch.target = self
+            swatch.action = #selector(picked(_:))
+            swatches[color] = swatch
+            return swatch
+        }
+        let stack = NSStackView(views: views)
+        stack.orientation = .horizontal
+        stack.spacing = 2
+        stack.edgeInsets = NSEdgeInsets(top: 4, left: 5, bottom: 4, right: 5)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let background = ToolbarBackground()
+        background.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: background.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: background.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: background.trailingAnchor),
+        ])
+        window.contentView = background
+        window.setContentSize(stack.fittingSize)
+        window.invalidateShadow()
     }
 
-    /// 菜单里的色块：实心圆 + 一圈淡描边，白色在浅色菜单上也看得见
-    private static func swatchImage(_ color: NSColor) -> NSImage {
-        NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
-            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
-            color.setFill()
-            circle.fill()
-            NSColor.labelColor.withAlphaComponent(0.25).setStroke()
-            circle.lineWidth = 1
-            circle.stroke()
-            return true
+    func show(selected: AnnotationColor, anchor: NSRect, toolbar: NSWindow, preferBelow: Bool) {
+        for (color, swatch) in swatches { swatch.isSelectedColor = color == selected }
+
+        let size = window.frame.size
+        let gap: CGFloat = 6
+        let screen = (toolbar.screen ?? NSScreen.main)?.visibleFrame ?? toolbar.frame
+        let belowY = toolbar.frame.minY - gap - size.height
+        let aboveY = toolbar.frame.maxY + gap
+        let fitsBelow = belowY >= screen.minY
+        let fitsAbove = aboveY + size.height <= screen.maxY
+        let below = preferBelow ? (fitsBelow || !fitsAbove) : !(fitsAbove || !fitsBelow)
+        let x = max(screen.minX, min(anchor.midX - size.width / 2, screen.maxX - size.width))
+        let target = NSRect(origin: NSPoint(x: x.rounded(), y: below ? belowY : aboveY), size: size)
+
+        // 从工具条方向滑出 4pt + 淡入，0.12s 足够轻快又能看出来源
+        let slide: CGFloat = below ? 4 : -4
+        window.setFrame(target.offsetBy(dx: 0, dy: slide), display: false)
+        window.alphaValue = 0
+        toolbar.addChildWindow(window, ordered: .above)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window.animator().alphaValue = 1
+            window.animator().setFrame(target, display: true)
+        }
+        startWatchingOutsideClicks(toolbar: toolbar)
+    }
+
+    func hide() {
+        stopWatchingOutsideClicks()
+        window.parent?.removeChildWindow(window)
+        window.orderOut(nil)
+    }
+
+    @objc private func picked(_ sender: ColorSwatch) {
+        hide()
+        onPick?(sender.color)
+    }
+
+    /// 点面板以外的地方（贴图、别的 App）就收起。工具条上的点击放行，由按钮自己处理（颜色按钮是开关）
+    private func startWatchingOutsideClicks(toolbar: NSWindow) {
+        stopWatchingOutsideClicks()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+            [weak self, weak toolbar] event in
+            guard let self else { return event }
+            if event.window !== self.window, event.window !== toolbar { self.hide() }
+            return event
+        }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.hide() }
+    }
+
+    private func stopWatchingOutsideClicks() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        monitor = nil
+        resignObserver = nil
+    }
+}
+
+/// 面板里的一个色块：实心圆，选中的外面套一圈环，悬停时有浅底
+final class ColorSwatch: NSButton {
+    let color: AnnotationColor
+    var isSelectedColor = false {
+        didSet { needsDisplay = true }
+    }
+    private var isHovered = false {
+        didSet { if isHovered != oldValue { needsDisplay = true } }
+    }
+    private var trackingArea: NSTrackingArea?
+
+    init(color: AnnotationColor) {
+        self.color = color
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+        setButtonType(.momentaryChange)
+        toolTip = color.title
+        setAccessibilityLabel(color.title)
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 26),
+            heightAnchor.constraint(equalToConstant: 26),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isHovered || isHighlighted {
+            NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.16 : 0.08).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        }
+        let dot = NSRect(x: (bounds.width - 14) / 2, y: (bounds.height - 14) / 2, width: 14, height: 14)
+        let circle = NSBezierPath(ovalIn: dot)
+        color.nsColor.setFill()
+        circle.fill()
+        NSColor.labelColor.withAlphaComponent(0.25).setStroke()
+        circle.lineWidth = 0.5
+        circle.stroke()
+
+        if isSelectedColor {
+            let ring = NSBezierPath(ovalIn: dot.insetBy(dx: -3, dy: -3))
+            // 不用强调色：强调色默认是蓝色，套在蓝色色块上就看不出来了
+            NSColor.labelColor.withAlphaComponent(0.75).setStroke()
+            ring.lineWidth = 1.5
+            ring.stroke()
         }
     }
 }
 
 /// 工具条不抢键盘焦点：键盘事件（Esc、⌘Z、空格）必须留在贴图上
-private final class ToolbarWindow: NSWindow {
+final class ToolbarWindow: NSWindow {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
@@ -178,7 +342,7 @@ private final class ToolbarWindow: NSWindow {
 ///
 /// 圆角必须用 maskImage：毛玻璃由窗口服务器合成，不吃 layer 的 cornerRadius / masksToBounds，
 /// 那样只裁掉了按钮，背景板和窗口阴影仍是方的。maskImage 同时决定了透明窗口的阴影形状。
-private final class ToolbarBackground: NSVisualEffectView {
+final class ToolbarBackground: NSVisualEffectView {
     static let radius: CGFloat = 10
 
     override init(frame: NSRect) {

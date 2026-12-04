@@ -82,8 +82,9 @@ func testPin() {
     eq(canvas.performKeyEquivalent(with: commandKey("k")), false, "无关 ⌘ 组合放行")
 
     // ——— 文字 ———
+    // 文字放在矩形外面：按在矩形边线上是拖动矩形，不是写字
     canvas.tool = .text
-    canvas.mouseDown(with: mouse(.leftMouseDown, 20, 40))
+    canvas.mouseDown(with: mouse(.leftMouseDown, 66, 48))
     eq(canvas.isEditingText, true, "文字工具点击后进入输入")
     if let field = canvas.subviews.compactMap({ $0 as? NSTextField }).first {
         field.stringValue = "看这里"
@@ -93,7 +94,7 @@ func testPin() {
     } else {
         check(false, "文字工具点击后没有出现输入框")
     }
-    eq(canvas.document.items.last?.shape, .text("看这里", origin: CGPoint(x: 20, y: 40)), "文字落成标注")
+    eq(canvas.document.items.last?.shape, .text("看这里", origin: CGPoint(x: 66, y: 48)), "文字落成标注")
     eq(canvas.isEditingText, false, "提交后退出输入")
 
     canvas.mouseDown(with: mouse(.leftMouseDown, 50, 20))
@@ -118,17 +119,17 @@ func testPin() {
     eq(canvas.zoom, 2, "画布跟着窗口放大")
     let before = canvas.document.items.count
     canvas.tool = .arrow
-    drag(canvas, from: NSPoint(x: 20, y: 20), to: NSPoint(x: 120, y: 80))
+    drag(canvas, from: NSPoint(x: 40, y: 40), to: NSPoint(x: 120, y: 80))
     eq(canvas.document.items.count, before + 1, "放大后照样能画")
-    eq(canvas.document.items.last?.shape, .arrow(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 60, y: 40)),
+    eq(canvas.document.items.last?.shape, .arrow(from: CGPoint(x: 20, y: 20), to: CGPoint(x: 60, y: 40)),
        "放大后画的标注按原图坐标存")
 
     // 放大状态下离屏渲染，箭头杆中点应该是红的
     if let rep = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds) {
         canvas.cacheDisplay(in: canvas.bounds, to: rep)
         let s = CGFloat(rep.pixelsWide) / canvas.bounds.width
-        // 箭头杆中点：图像坐标 (35, 25) → 视图坐标 ×2
-        check(isRed(rep, Int(35 * 2 * s), Int(25 * 2 * s)), "放大后的画布上箭头画在对应位置")
+        // 箭头杆中点：图像坐标 (40, 30) → 视图坐标 ×2
+        check(isRed(rep, Int(40 * 2 * s), Int(30 * 2 * s)), "放大后的画布上箭头画在对应位置")
     } else {
         check(false, "无法离屏渲染画布")
     }
@@ -151,7 +152,7 @@ func testPin() {
     let rep = NSBitmapImageRep(cgImage: composite)
     // 矩形 (10,10,50,30) 点 → 左边线在 x=10pt = 20px；取左边线中段
     check(isRed(rep, 20, 50), "导出图里矩形左边线是红的")
-    // 矩形内部避开箭头 (10,10)→(60,40) 和文字（左上角 20,40，往下约 22pt）：取 (55, 13) 点
+    // 矩形内部避开箭头 (20,20)→(60,40)，文字在矩形外：取 (55, 13) 点
     check(isWhite(rep, 110, 26), "导出图里矩形内部保持原样")
     check(isWhite(rep, 180, 90), "导出图里没标注的地方保持原样")
 
@@ -214,6 +215,154 @@ func testPin() {
     eq(pin.window.isVisible, false, "关闭后窗口不可见")
 
     testCopyCloses(image: image, pointSize: pointSize)
+    testEditExisting(image: image, pointSize: pointSize)
+    testColorPalette(image: image, pointSize: pointSize)
+}
+
+private func click(_ canvas: PinCanvasView, _ x: CGFloat, _ y: CGFloat, clicks: Int = 1) {
+    canvas.mouseDown(with: mouse(.leftMouseDown, x, y, clicks: clicks))
+    canvas.mouseUp(with: mouse(.leftMouseUp, x, y, clicks: clicks))
+}
+
+private func editingField(_ canvas: PinCanvasView) -> NSTextField? {
+    canvas.subviews.compactMap { $0 as? NSTextField }.first
+}
+
+/// 画好之后再改：拖动已有标注、重新编辑文字
+private func testEditExisting(image: CGImage, pointSize: NSSize) {
+    let pin = PinController(
+        image: image, pointSize: pointSize,
+        frame: NSRect(origin: NSPoint(x: 300, y: 300), size: pointSize))
+    var closed = 0
+    pin.onClose = { _ in closed += 1 }
+    pin.window.orderFront(nil)
+    let canvas = pin.canvas
+    func shapes() -> [Annotation] { canvas.document.items.map(\.shape) }
+
+    // ——— 拖动形状 ———
+    canvas.tool = .rectangle
+    drag(canvas, from: NSPoint(x: 10, y: 10), to: NSPoint(x: 40, y: 30))
+    let original = Annotation.rectangle(CGRect(x: 10, y: 10, width: 30, height: 20))
+    eq(shapes(), [original], "先画一个矩形")
+    check(AnnotationRenderer.hitTest(canvas.document.items, at: CGPoint(x: 25, y: 20), tolerance: 5) == nil,
+          "矩形内部不算点中，大框里照样能拖贴图、画别的")
+
+    canvas.tool = nil
+    let pinFrame = pin.window.frame
+    drag(canvas, from: NSPoint(x: 10, y: 20), to: NSPoint(x: 25, y: 25))
+    let moved = Annotation.rectangle(CGRect(x: 25, y: 15, width: 30, height: 20))
+    eq(shapes(), [moved], "没选工具时拖标注边线是挪标注")
+    eq(pin.window.frame, pinFrame, "挪标注时贴图不动")
+    canvas.undo()
+    eq(shapes(), [original], "挪动一步就能撤销")
+    canvas.redo()
+
+    canvas.tool = .arrow
+    drag(canvas, from: NSPoint(x: 55, y: 25), to: NSPoint(x: 60, y: 25))
+    eq(shapes(), [.rectangle(CGRect(x: 30, y: 15, width: 30, height: 20))],
+       "选着别的工具时拖已有标注也是挪，不会画出新形状")
+
+    canvas.tool = nil
+    drag(canvas, from: NSPoint(x: 30, y: 25), to: NSPoint(x: 31, y: 25))
+    eq(shapes().first, .rectangle(CGRect(x: 30, y: 15, width: 30, height: 20)), "手抖 1pt 不算挪")
+
+    // ——— 重新编辑文字 ———
+    canvas.tool = .text
+    canvas.mouseDown(with: mouse(.leftMouseDown, 70, 45))
+    editingField(canvas)?.stringValue = "你好"
+    canvas.commitText()
+    eq(shapes().count, 2, "写一段文字")
+
+    canvas.color = .blue
+    click(canvas, 75, 38)
+    eq(canvas.isEditingText, true, "文字工具下单击已有文字进入编辑")
+    eq(editingField(canvas)?.stringValue, "你好", "编辑框带着原文")
+    eq(editingField(canvas)?.currentEditor()?.selectedRange, NSRange(location: 2, length: 0),
+       "光标在末尾，直接续写不会覆盖原文")
+    eq(canvas.color, .red, "编辑已有文字时颜色切到它自己的颜色")
+    editingField(canvas)?.stringValue = "你好呀"
+    canvas.commitText()
+    eq(shapes().count, 2, "续写是原地替换，不多出一个标注")
+    eq(shapes().last, .text("你好呀", origin: CGPoint(x: 70, y: 45)), "续写后的内容")
+    canvas.undo()
+    eq(shapes().last, .text("你好", origin: CGPoint(x: 70, y: 45)), "续写可以撤销")
+    canvas.redo()
+
+    click(canvas, 75, 38)
+    editingField(canvas)?.stringValue = "不要了"
+    canvas.handleEscape()
+    eq(shapes().last, .text("你好呀", origin: CGPoint(x: 70, y: 45)), "编辑中 Esc 保留原文")
+
+    click(canvas, 75, 38)
+    editingField(canvas)?.stringValue = ""
+    canvas.commitText()
+    eq(shapes().count, 1, "文字删空就删掉这个标注")
+    canvas.undo()
+    eq(shapes().count, 2, "删掉的文字能撤销回来")
+
+    canvas.tool = nil
+    canvas.mouseDown(with: mouse(.leftMouseDown, 75, 38, clicks: 2))
+    eq(canvas.isEditingText, true, "没选工具时双击文字进入编辑")
+    eq(closed, 0, "双击文字不会关闭贴图")
+    canvas.commitText()
+
+    canvas.tool = .text
+    drag(canvas, from: NSPoint(x: 75, y: 38), to: NSPoint(x: 65, y: 38))
+    eq(canvas.isEditingText, false, "拖动文字不进入编辑")
+    eq(shapes().last, .text("你好呀", origin: CGPoint(x: 60, y: 45)), "文字工具下拖已有文字是挪动")
+    pin.pinClose()
+}
+
+/// 颜色面板：点画笔按钮弹出、选色收起、Esc / 点别处 / 点其他按钮都会收起
+private func testColorPalette(image: CGImage, pointSize: NSSize) {
+    let pin = PinController(
+        image: image, pointSize: pointSize,
+        frame: NSRect(origin: NSPoint(x: 300, y: 300), size: pointSize))
+    var closed = 0
+    pin.onClose = { _ in closed += 1 }
+    pin.window.orderFront(nil)
+    pin.setToolbarVisible(true)
+    let toolbar = pin.toolbar
+    let buttons = allSubviews(of: toolbar.window.contentView!).compactMap { $0 as? NSButton }
+    guard let colorButton = buttons.first(where: { $0.toolTip == "颜色" }) else {
+        check(false, "工具条上没有颜色按钮")
+        return
+    }
+
+    colorButton.performClick(nil)
+    eq(toolbar.isPaletteVisible, true, "点画笔按钮弹出颜色面板")
+    check(toolbar.palette.window.frame.maxY <= toolbar.window.frame.minY,
+          "工具条在贴图下方时面板往下弹，不盖住工具条")
+    let swatches = allSubviews(of: toolbar.palette.window.contentView!).compactMap { $0 as? ColorSwatch }
+    eq(swatches.map(\.color), AnnotationColor.allCases, "面板里是六种颜色")
+    eq(swatches.first { $0.isSelectedColor }?.color, .red, "当前颜色带选中环")
+
+    swatches.first { $0.color == .green }?.performClick(nil)
+    eq(pin.canvas.color, .green, "点色块换颜色")
+    eq(toolbar.isPaletteVisible, false, "选完颜色面板收起")
+
+    colorButton.performClick(nil)
+    colorButton.performClick(nil)
+    eq(toolbar.isPaletteVisible, false, "再点画笔按钮收起面板")
+
+    colorButton.performClick(nil)
+    pin.canvas.handleEscape()
+    eq(toolbar.isPaletteVisible, false, "Esc 先收起面板")
+    eq(closed, 0, "收起面板的那下 Esc 不关闭贴图")
+
+    colorButton.performClick(nil)
+    pin.canvas.tool = .rectangle
+    click(pin.canvas, 50, 25)
+    eq(toolbar.isPaletteVisible, false, "点贴图收起面板")
+
+    colorButton.performClick(nil)
+    buttons.first { $0.toolTip == "椭圆" }?.performClick(nil)
+    eq(toolbar.isPaletteVisible, false, "点工具条上其他按钮收起面板")
+
+    colorButton.performClick(nil)
+    pin.setToolbarVisible(false)
+    eq(toolbar.isPaletteVisible, false, "收起工具条时面板一起收起")
+    pin.pinClose()
 }
 
 /// 复制即关闭：⌘C、回车、工具条按钮三个入口都要复制成功并关掉贴图

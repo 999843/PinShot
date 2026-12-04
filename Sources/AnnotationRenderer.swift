@@ -57,6 +57,23 @@ enum AnnotationRenderer {
         }
     }
 
+    /// 文字标注占的矩形（图像点坐标）
+    static func textBounds(_ string: String, origin: CGPoint) -> CGRect {
+        let size = (string as NSString).size(withAttributes: [.font: AnnotationStyle.font()])
+        return CGRect(x: origin.x, y: origin.y - size.height, width: size.width, height: size.height)
+    }
+
+    /// 点中了哪个标注：后画的在上面，从后往前找。tolerance 是图像点坐标下的容差
+    static func hitTest(_ items: [StyledAnnotation], at p: CGPoint, tolerance: CGFloat) -> Int? {
+        items.indices.reversed().first { index in
+            let shape = items[index].shape
+            if case .text(let string, let origin) = shape {
+                return textBounds(string, origin: origin).insetBy(dx: -tolerance, dy: -tolerance).contains(p)
+            }
+            return shape.strokeContains(p, tolerance: tolerance)
+        }
+    }
+
     private static func stroke(_ path: NSBezierPath) {
         path.lineWidth = AnnotationStyle.lineWidth
         path.lineJoinStyle = .round

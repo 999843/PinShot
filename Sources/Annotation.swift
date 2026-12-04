@@ -51,6 +51,55 @@ enum Annotation: Equatable {
     }
 }
 
+extension Annotation {
+    /// 整体平移（拖动已有标注用）
+    func offsetBy(dx: CGFloat, dy: CGFloat) -> Annotation {
+        switch self {
+        case .rectangle(let rect): return .rectangle(rect.offsetBy(dx: dx, dy: dy))
+        case .ellipse(let rect): return .ellipse(rect.offsetBy(dx: dx, dy: dy))
+        case .arrow(let from, let to):
+            return .arrow(
+                from: CGPoint(x: from.x + dx, y: from.y + dy), to: CGPoint(x: to.x + dx, y: to.y + dy))
+        case .text(let string, let origin):
+            return .text(string, origin: CGPoint(x: origin.x + dx, y: origin.y + dy))
+        }
+    }
+
+    /// 点是否落在形状的线条上（矩形、椭圆只认边线，不认内部：大框里面还要能拖动贴图、画别的）。
+    /// 文字的外框依赖字体度量，由 `AnnotationRenderer` 处理，这里恒为 false。
+    func strokeContains(_ p: CGPoint, tolerance t: CGFloat) -> Bool {
+        switch self {
+        case .rectangle(let rect):
+            let outer = rect.insetBy(dx: -t, dy: -t)
+            let inner = rect.insetBy(dx: t, dy: t)
+            return outer.contains(p) && (inner.isNull || inner.isEmpty || !inner.contains(p))
+        case .ellipse(let rect):
+            // 用「归一化半径」近似到边线的距离：外扩 t 的椭圆内、内缩 t 的椭圆外
+            func normalized(_ inset: CGFloat) -> CGFloat? {
+                let a = rect.width / 2 + inset, b = rect.height / 2 + inset
+                guard a > 0, b > 0 else { return nil }
+                let x = (p.x - rect.midX) / a, y = (p.y - rect.midY) / b
+                return x * x + y * y
+            }
+            guard let outer = normalized(t), outer <= 1 else { return false }
+            guard let inner = normalized(-t) else { return true }
+            return inner >= 1
+        case .arrow(let from, let to):
+            return Self.distance(from: p, toSegment: from, to) <= t
+        case .text:
+            return false
+        }
+    }
+
+    private static func distance(from p: CGPoint, toSegment a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let dx = b.x - a.x, dy = b.y - a.y
+        let lengthSquared = dx * dx + dy * dy
+        guard lengthSquared > 0 else { return hypot(p.x - a.x, p.y - a.y) }
+        let u = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared))
+        return hypot(p.x - (a.x + u * dx), p.y - (a.y + u * dy))
+    }
+}
+
 /// 带颜色的标注：形状 + 画它时选的颜色。改颜色只影响之后画的，已画的不变。
 struct StyledAnnotation: Equatable {
     var shape: Annotation
@@ -68,6 +117,22 @@ struct AnnotationDocument {
 
     mutating func add(_ shape: Annotation, color: AnnotationColor = .red) {
         commit(items + [StyledAnnotation(shape: shape, color: color)])
+    }
+
+    /// 替换某个标注（拖动、改文字），算一步撤销
+    mutating func replace(at index: Int, with item: StyledAnnotation) {
+        guard items.indices.contains(index), items[index] != item else { return }
+        var newItems = items
+        newItems[index] = item
+        commit(newItems)
+    }
+
+    /// 删除某个标注（文字改成空），算一步撤销
+    mutating func remove(at index: Int) {
+        guard items.indices.contains(index) else { return }
+        var newItems = items
+        newItems.remove(at: index)
+        commit(newItems)
     }
 
     mutating func undo() {
