@@ -229,7 +229,10 @@ private func editingField(_ canvas: PinCanvasView) -> NSTextField? {
 }
 
 /// 画好之后再改：拖动已有标注、重新编辑文字
-private func testEditExisting(image: CGImage, pointSize: NSSize) {
+private func testEditExisting(image _: CGImage, pointSize _: NSSize) {
+    // 用大一点的图，选中框、四角都落在画布内
+    guard let image = whiteImage(width: 400, height: 200) else { return check(false, "无法构造测试图") }
+    let pointSize = NSSize(width: 200, height: 100)
     let pin = PinController(
         image: image, pointSize: pointSize,
         frame: NSRect(origin: NSPoint(x: 300, y: 300), size: pointSize))
@@ -266,16 +269,29 @@ private func testEditExisting(image: CGImage, pointSize: NSSize) {
     drag(canvas, from: NSPoint(x: 30, y: 25), to: NSPoint(x: 31, y: 25))
     eq(shapes().first, .rectangle(CGRect(x: 30, y: 15, width: 30, height: 20)), "手抖 1pt 不算挪")
 
-    // ——— 重新编辑文字 ———
+    // ——— 文字：单击选中，再点编辑 ———
     canvas.tool = .text
-    canvas.mouseDown(with: mouse(.leftMouseDown, 70, 45))
+    canvas.mouseDown(with: mouse(.leftMouseDown, 70, 80))
     editingField(canvas)?.stringValue = "你好"
     canvas.commitText()
     eq(shapes().count, 2, "写一段文字")
+    let hello = Annotation.text("你好", origin: CGPoint(x: 70, y: 80))
+    let bounds = AnnotationRenderer.textBounds("你好", origin: CGPoint(x: 70, y: 80), fontSize: 18)
+    let inside = NSPoint(x: bounds.midX, y: bounds.midY)
 
     canvas.color = .blue
-    click(canvas, 75, 38)
-    eq(canvas.isEditingText, true, "文字工具下单击已有文字进入编辑")
+    click(canvas, inside.x, inside.y)
+    eq(canvas.isEditingText, false, "单击文字只是选中，不进入编辑")
+    eq(canvas.selectedIndex, 1, "单击文字选中它")
+    eq(canvas.selectionFrame(), bounds.insetBy(dx: -4, dy: -4), "选中后虚线框圈住文字")
+    eq(canvas.selectionZone(at: NSPoint(x: bounds.minX - 4, y: bounds.midY)), .edge, "框的边是挪动区")
+    eq(canvas.selectionZone(at: NSPoint(x: bounds.maxX + 4, y: bounds.minY - 4)), .corner(.bottomRight),
+       "框的角是缩放区")
+    eq(canvas.selectionZone(at: inside), .inside, "框内")
+
+    click(canvas, inside.x, inside.y)
+    eq(canvas.isEditingText, true, "已选中的文字再点一下进入编辑")
+    eq(canvas.selectedIndex, nil, "编辑时不显示选中框")
     eq(editingField(canvas)?.stringValue, "你好", "编辑框带着原文")
     eq(editingField(canvas)?.currentEditor()?.selectedRange, NSRange(location: 2, length: 0),
        "光标在末尾，直接续写不会覆盖原文")
@@ -283,33 +299,82 @@ private func testEditExisting(image: CGImage, pointSize: NSSize) {
     editingField(canvas)?.stringValue = "你好呀"
     canvas.commitText()
     eq(shapes().count, 2, "续写是原地替换，不多出一个标注")
-    eq(shapes().last, .text("你好呀", origin: CGPoint(x: 70, y: 45)), "续写后的内容")
+    eq(shapes().last, .text("你好呀", origin: CGPoint(x: 70, y: 80)), "续写后的内容")
     canvas.undo()
-    eq(shapes().last, .text("你好", origin: CGPoint(x: 70, y: 45)), "续写可以撤销")
+    eq(shapes().last, hello, "续写可以撤销")
     canvas.redo()
 
-    click(canvas, 75, 38)
+    canvas.tool = nil
+    canvas.mouseDown(with: mouse(.leftMouseDown, inside.x, inside.y, clicks: 2))
+    eq(canvas.isEditingText, true, "双击文字直接进入编辑")
+    eq(closed, 0, "双击文字不会关闭贴图")
     editingField(canvas)?.stringValue = "不要了"
     canvas.handleEscape()
-    eq(shapes().last, .text("你好呀", origin: CGPoint(x: 70, y: 45)), "编辑中 Esc 保留原文")
+    eq(shapes().last, .text("你好呀", origin: CGPoint(x: 70, y: 80)), "编辑中 Esc 保留原文")
 
-    click(canvas, 75, 38)
-    editingField(canvas)?.stringValue = ""
-    canvas.commitText()
-    eq(shapes().count, 1, "文字删空就删掉这个标注")
+    // ——— 拖框的边挪位置 ———
+    click(canvas, inside.x, inside.y)
+    let edge = NSPoint(x: canvas.selectionFrame()!.minX + 1, y: inside.y)
+    drag(canvas, from: edge, to: NSPoint(x: edge.x - 20, y: edge.y + 5))
+    eq(canvas.isEditingText, false, "拖动不进入编辑")
+    eq(shapes().last, .text("你好呀", origin: CGPoint(x: 50, y: 85)), "拖虚线框的边挪动文字")
+    eq(canvas.selectedIndex, 1, "挪完仍保持选中")
+
+    // ——— 拖角等比缩放 ———
+    let before = AnnotationRenderer.textBounds("你好呀", origin: CGPoint(x: 50, y: 85), fontSize: 18)
+    let corner = NSPoint(x: canvas.selectionFrame()!.maxX, y: canvas.selectionFrame()!.minY)
+    drag(canvas, from: corner, to: NSPoint(x: corner.x + before.width * 0.5, y: corner.y - before.height * 0.5))
+    if case .text(_, let origin, let fontSize) = shapes().last! {
+        check(abs(fontSize - 27) < 0.01, "右下角往外拖 1.5 倍，字号 18 → 27（实际 \(fontSize)）")
+        eq(origin, CGPoint(x: 50, y: 85), "拖右下角时左上角不动")
+    } else {
+        check(false, "缩放后不是文字了")
+    }
+    canvas.undo()
+    eq(shapes().last, .text("你好呀", origin: CGPoint(x: 50, y: 85)), "缩放一步就能撤销")
+
+    click(canvas, inside.x - 20, inside.y + 5)
+    let topLeft = NSPoint(x: canvas.selectionFrame()!.minX, y: canvas.selectionFrame()!.maxY)
+    drag(canvas, from: topLeft, to: NSPoint(x: topLeft.x + before.width * 0.25, y: topLeft.y - before.height * 0.25))
+    if case .text(let string, let origin, let fontSize) = shapes().last! {
+        check(abs(fontSize - 13.5) < 0.01, "左上角往里拖，等比缩小（实际 \(fontSize)）")
+        let after = AnnotationRenderer.textBounds(string, origin: origin, fontSize: fontSize)
+        check(abs(after.maxX - before.maxX) < 0.5 && abs(after.minY - before.minY) < 0.5, "拖左上角时右下角不动")
+    }
+    drag(canvas, from: NSPoint(x: canvas.selectionFrame()!.maxX, y: canvas.selectionFrame()!.minY),
+         to: NSPoint(x: -500, y: 500))
+    if case .text(_, _, let fontSize) = shapes().last! {
+        eq(fontSize, Annotation.fontSizeRange.lowerBound, "缩到最小有下限，不会缩没")
+    }
+    canvas.undo()
+    canvas.undo()
+
+    // ——— 取消选中、删除 ———
+    click(canvas, inside.x - 20, inside.y + 5)
+    eq(canvas.selectedIndex, 1, "重新选中")
+    canvas.handleEscape()
+    eq(canvas.selectedIndex, nil, "Esc 先取消选中")
+    eq(pin.window.isVisible, true, "取消选中的那下 Esc 不关闭贴图")
+
+    click(canvas, inside.x - 20, inside.y + 5)
+    canvas.tool = .rectangle
+    eq(canvas.selectedIndex, nil, "切换工具取消选中")
+    canvas.tool = nil
+
+    click(canvas, inside.x - 20, inside.y + 5)
+    canvas.keyDown(with: NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+        characters: "\u{7F}", charactersIgnoringModifiers: "\u{7F}", isARepeat: false,
+        keyCode: UInt16(kVK_Delete))!)
+    eq(shapes().count, 1, "Delete 删掉选中的文字")
     canvas.undo()
     eq(shapes().count, 2, "删掉的文字能撤销回来")
 
-    canvas.tool = nil
-    canvas.mouseDown(with: mouse(.leftMouseDown, 75, 38, clicks: 2))
-    eq(canvas.isEditingText, true, "没选工具时双击文字进入编辑")
-    eq(closed, 0, "双击文字不会关闭贴图")
-    canvas.commitText()
-
+    // ——— 文字工具下也一样：单击选中，拖动挪位置 ———
     canvas.tool = .text
-    drag(canvas, from: NSPoint(x: 75, y: 38), to: NSPoint(x: 65, y: 38))
-    eq(canvas.isEditingText, false, "拖动文字不进入编辑")
-    eq(shapes().last, .text("你好呀", origin: CGPoint(x: 60, y: 45)), "文字工具下拖已有文字是挪动")
+    click(canvas, inside.x - 20, inside.y + 5)
+    eq(canvas.isEditingText, false, "文字工具下单击已有文字也是选中，不新建输入框")
+    eq(canvas.selectedIndex, 1, "文字工具下单击已有文字选中它")
     pin.pinClose()
 }
 

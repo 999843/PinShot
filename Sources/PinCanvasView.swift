@@ -19,8 +19,9 @@ protocol PinCanvasActions: AnyObject {
 /// 贴图内容：底图 + 标注，处理鼠标绘制和键盘快捷键。
 ///
 /// 交互对标 Snipaste：没选工具时左键拖动移动贴图、双击关闭；选了工具左键拖动就是画。
-/// 按在已有标注上（形状的线条、文字）时，任何模式下拖动都是挪这个标注；
-/// 文字工具下单击已有文字、或没选工具时双击文字，进入编辑。
+/// 按在已有标注上（形状的线条、文字）时，任何模式下拖动都是挪这个标注。
+/// 文字单击是「选中」：出现虚线框，拖框的边或框内挪位置、拖四个角等比缩放；
+/// 再单击一次或双击进入编辑，Delete 删除，Esc 取消选中。
 final class PinCanvasView: NSView {
     let image: NSImage
     /// 原图点尺寸。标注坐标都相对它，`zoom` = 当前显示宽度 / 原图宽度。
@@ -34,6 +35,8 @@ final class PinCanvasView: NSView {
     private(set) var document = AnnotationDocument() {
         didSet {
             needsDisplay = true
+            // 选中的标注被删掉、或已不是文字了，选中就失效
+            if let index = selectedIndex, !isText(index) { selectedIndex = nil }
             onDocumentChange?()
         }
     }
@@ -43,6 +46,7 @@ final class PinCanvasView: NSView {
             guard tool != oldValue else { return }
             commitText()
             cancelDraft()
+            selectedIndex = nil
             window?.invalidateCursorRects(for: self)
             onToolChange?(tool)
         }
@@ -61,8 +65,44 @@ final class PinCanvasView: NSView {
     private enum Gesture {
         /// 用形状工具画新标注
         case drawing(start: CGPoint)
-        /// 按在已有标注上。拖过阈值才算挪动；没挪动就松手算单击
-        case moving(index: Int, start: CGPoint, delta: CGVector, moved: Bool)
+        /// 按在已有标注上。拖过阈值才算挪动；没挪动就松手算单击。
+        /// wasSelected：按下前它就是选中的文字，此时单击 = 进入编辑
+        case moving(index: Int, start: CGPoint, delta: CGVector, moved: Bool, wasSelected: Bool)
+        /// 拖选中文字的某个角等比缩放，preview 是当前预览
+        case resizing(index: Int, corner: Corner, start: CGPoint, preview: Annotation)
+    }
+
+    /// 文字外框的四个角（图像坐标，y 朝上）
+    enum Corner: CaseIterable {
+        case topLeft, topRight, bottomLeft, bottomRight
+
+        func point(of rect: CGRect) -> CGPoint {
+            switch self {
+            case .topLeft: return CGPoint(x: rect.minX, y: rect.maxY)
+            case .topRight: return CGPoint(x: rect.maxX, y: rect.maxY)
+            case .bottomLeft: return CGPoint(x: rect.minX, y: rect.minY)
+            case .bottomRight: return CGPoint(x: rect.maxX, y: rect.minY)
+            }
+        }
+
+        var opposite: Corner {
+            switch self {
+            case .topLeft: return .bottomRight
+            case .topRight: return .bottomLeft
+            case .bottomLeft: return .topRight
+            case .bottomRight: return .topLeft
+            }
+        }
+    }
+
+    /// 鼠标落在选中框的哪个部位
+    enum SelectionZone: Equatable {
+        case corner(Corner), edge, inside
+    }
+
+    /// 选中的文字（虚线框）。只有文字能选中；形状直接按住边线拖
+    private(set) var selectedIndex: Int? {
+        didSet { if selectedIndex != oldValue { needsDisplay = true } }
     }
 
     private var gesture: Gesture?
@@ -71,6 +111,8 @@ final class PinCanvasView: NSView {
     private var textOrigin: CGPoint = .zero
     /// 正在重新编辑的已有文字。编辑期间它不画出来（输入框替它显示），提交时原地替换
     private var editingIndex: Int?
+    /// 输入框里文字的字号：新写的用默认字号，重新编辑的沿用原字号
+    private var textFontSize = Annotation.defaultFontSize
     private var trackingArea: NSTrackingArea?
 
     /// 点中标注的容差：屏幕上 5pt，换成图像坐标
@@ -103,14 +145,12 @@ final class PinCanvasView: NSView {
         transform.scale(by: zoom)
         transform.concat()
         for (index, item) in document.items.enumerated() where index != editingIndex {
-            if case .moving(index, _, let delta, true) = gesture {
-                AnnotationRenderer.draw(item.shape.offsetBy(dx: delta.dx, dy: delta.dy), color: item.color)
-            } else {
-                AnnotationRenderer.draw(item.shape, color: item.color)
-            }
+            AnnotationRenderer.draw(displayedShape(index), color: item.color)
         }
         if let draft { AnnotationRenderer.draw(draft, color: color) }
         NSGraphicsContext.restoreGraphicsState()
+
+        drawSelection()
 
         // 贴图刚出现时和底下的屏幕内容一模一样，靠这圈描边认出它是浮在上面的
         NSColor.controlAccentColor.withAlphaComponent(0.85).setStroke()
@@ -143,12 +183,122 @@ final class PinCanvasView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         guard gesture == nil else { return }
-        let hovering = annotationIndex(at: imagePoint(event)) != nil
-        (hovering ? NSCursor.openHand : toolCursor).set()
+        let viewPoint = convert(event.locationInWindow, from: nil)
+        if let zone = selectionZone(at: viewPoint) {
+            switch zone {
+            case .corner(let corner): PinCursors.resize(corner).set()
+            case .edge, .inside: PinCursors.move.set()
+            }
+        } else if annotationIndex(at: imagePoint(event)) != nil {
+            NSCursor.openHand.set()
+        } else {
+            toolCursor.set()
+        }
     }
 
     private func annotationIndex(at point: CGPoint) -> Int? {
         AnnotationRenderer.hitTest(document.items, at: point, tolerance: hitTolerance)
+    }
+
+    private func isText(_ index: Int) -> Bool {
+        guard document.items.indices.contains(index), case .text = document.items[index].shape else {
+            return false
+        }
+        return true
+    }
+
+    /// 拖动、缩放过程中显示的是预览，还没写进文档
+    private func displayedShape(_ index: Int) -> Annotation {
+        let shape = document.items[index].shape
+        switch gesture {
+        case .moving(index, _, let delta, true, _):
+            return shape.offsetBy(dx: delta.dx, dy: delta.dy)
+        case .resizing(index, _, _, let preview):
+            return preview
+        default:
+            return shape
+        }
+    }
+
+    // MARK: - 选中框
+
+    /// 虚线框和文字之间留的空隙、四角手柄大小（屏幕点）
+    private static let selectionPadding: CGFloat = 4
+    private static let handleSize: CGFloat = 7
+
+    /// 选中文字的虚线框（视图坐标）
+    func selectionFrame() -> NSRect? {
+        guard let index = selectedIndex, index != editingIndex, isText(index),
+              case .text(let string, let origin, let fontSize) = displayedShape(index) else { return nil }
+        let bounds = AnnotationRenderer.textBounds(string, origin: origin, fontSize: fontSize)
+        let frame = NSRect(
+            x: bounds.minX * zoom, y: bounds.minY * zoom,
+            width: bounds.width * zoom, height: bounds.height * zoom)
+        return frame.insetBy(dx: -Self.selectionPadding, dy: -Self.selectionPadding)
+    }
+
+    /// 四角是缩放、四条边（±4pt 的带子）和框内是挪动
+    func selectionZone(at viewPoint: NSPoint) -> SelectionZone? {
+        guard let frame = selectionFrame() else { return nil }
+        let reach: CGFloat = 6
+        for corner in Corner.allCases {
+            let c = corner.point(of: frame)
+            if abs(viewPoint.x - c.x) <= reach, abs(viewPoint.y - c.y) <= reach { return .corner(corner) }
+        }
+        let band: CGFloat = 4
+        guard frame.insetBy(dx: -band, dy: -band).contains(viewPoint) else { return nil }
+        return frame.insetBy(dx: band, dy: band).contains(viewPoint) ? .inside : .edge
+    }
+
+    /// 虚线框：白色实线垫底 + 深色虚线，压在任何截图颜色上都看得见；四角白底方块手柄
+    private func drawSelection() {
+        guard let frame = selectionFrame() else { return }
+        let rect = frame.insetBy(dx: 0.5, dy: 0.5)
+        let base = NSBezierPath(rect: rect)
+        base.lineWidth = 1
+        NSColor.white.withAlphaComponent(0.9).setStroke()
+        base.stroke()
+        let dashed = NSBezierPath(rect: rect)
+        dashed.lineWidth = 1
+        dashed.setLineDash([4, 3], count: 2, phase: 0)
+        NSColor.black.withAlphaComponent(0.75).setStroke()
+        dashed.stroke()
+
+        let size = Self.handleSize
+        for corner in Corner.allCases {
+            let c = corner.point(of: frame)
+            let handle = NSBezierPath(rect: NSRect(x: c.x - size / 2, y: c.y - size / 2, width: size, height: size)
+                .insetBy(dx: 0.5, dy: 0.5))
+            NSColor.white.setFill()
+            handle.fill()
+            NSColor.controlAccentColor.setStroke()
+            handle.lineWidth = 1
+            handle.stroke()
+        }
+    }
+
+    /// 拖一个角等比缩放：对角固定不动，按鼠标位移在对角线方向上的投影算缩放比
+    private func resizedText(_ index: Int, corner: Corner, start: CGPoint, to point: CGPoint) -> Annotation? {
+        guard case .text(let string, let origin, let fontSize) = document.items[index].shape else { return nil }
+        let bounds = AnnotationRenderer.textBounds(string, origin: origin, fontSize: fontSize)
+        let anchor = corner.opposite.point(of: bounds)
+        let handle = corner.point(of: bounds)
+        let v = CGVector(dx: handle.x - anchor.x, dy: handle.y - anchor.y)
+        let lengthSquared = v.dx * v.dx + v.dy * v.dy
+        guard lengthSquared > 0 else { return nil }
+        // 用位移而不是鼠标绝对位置：按下点在手柄上、离角有几个点的偏差，不能一按就跳
+        let dragged = CGVector(dx: v.dx + point.x - start.x, dy: v.dy + point.y - start.y)
+        let scale = (dragged.dx * v.dx + dragged.dy * v.dy) / lengthSquared
+        let range = Annotation.fontSizeRange
+        let newSize = min(max(fontSize * scale, range.lowerBound), range.upperBound)
+
+        let size = AnnotationRenderer.textBounds(string, origin: .zero, fontSize: newSize).size
+        let anchorIsLeft = corner.opposite == .topLeft || corner.opposite == .bottomLeft
+        let anchorIsTop = corner.opposite == .topLeft || corner.opposite == .topRight
+        let newOrigin = CGPoint(
+            x: anchorIsLeft ? anchor.x : anchor.x - size.width,
+            y: anchorIsTop ? anchor.y : anchor.y + size.height)
+        return .text(string, origin: newOrigin, fontSize: newSize)
     }
 
     // MARK: - 坐标换算
@@ -164,19 +314,38 @@ final class PinCanvasView: NSView {
         _ = actions?.pinDismissPopover()
         window?.makeFirstResponder(self)
         commitText()
+        let viewPoint = convert(event.locationInWindow, from: nil)
         let point = imagePoint(event)
 
-        // 按在已有标注上：先当成挪动，松手时再看是不是单击
+        // 选中文字的虚线框优先：角 = 缩放，边和框内 = 挪动（框比文字大一圈，边上也要接得住）
+        if let index = selectedIndex, let zone = selectionZone(at: viewPoint) {
+            switch zone {
+            case .corner(let corner):
+                gesture = .resizing(index: index, corner: corner, start: point, preview: document.items[index].shape)
+            case .edge, .inside:
+                if event.clickCount == 2 {
+                    editText(at: index)
+                    return
+                }
+                gesture = .moving(index: index, start: point, delta: .zero, moved: false, wasSelected: true)
+                NSCursor.closedHand.set()
+            }
+            return
+        }
+
+        // 按在已有标注上：文字顺带选中；先当成挪动，松手时再看是不是单击
         if let index = annotationIndex(at: point) {
-            if event.clickCount == 2, case .text = document.items[index].shape {
+            if event.clickCount == 2, isText(index) {
                 editText(at: index)
                 return
             }
-            gesture = .moving(index: index, start: point, delta: .zero, moved: false)
+            selectedIndex = isText(index) ? index : nil
+            gesture = .moving(index: index, start: point, delta: .zero, moved: false, wasSelected: false)
             NSCursor.closedHand.set()
             return
         }
 
+        selectedIndex = nil
         guard let tool else {
             if event.clickCount == 2 {
                 actions?.pinClose()
@@ -200,11 +369,16 @@ final class PinCanvasView: NSView {
         case .drawing(let start):
             guard let tool else { return }
             draft = Annotation.shape(tool, from: start, to: point)
-        case .moving(let index, let start, _, let moved):
+        case .moving(let index, let start, _, let moved, let wasSelected):
             let delta = CGVector(dx: point.x - start.x, dy: point.y - start.y)
             // 抖一下不算挪：屏幕上超过 3pt 才开始跟手，避免单击文字时把它带偏
             let nowMoved = moved || hypot(delta.dx, delta.dy) * zoom >= 3
-            gesture = .moving(index: index, start: start, delta: nowMoved ? delta : .zero, moved: nowMoved)
+            gesture = .moving(
+                index: index, start: start, delta: nowMoved ? delta : .zero, moved: nowMoved,
+                wasSelected: wasSelected)
+        case .resizing(let index, let corner, let start, let preview):
+            let next = resizedText(index, corner: corner, start: start, to: point) ?? preview
+            gesture = .resizing(index: index, corner: corner, start: start, preview: next)
         case nil:
             return
         }
@@ -218,18 +392,25 @@ final class PinCanvasView: NSView {
             let shape = Annotation.shape(tool, from: start, to: imagePoint(event))
             cancelDraft()
             if let shape { document.add(shape, color: color) }
-        case .moving(let index, _, let delta, let moved):
+        case .moving(let index, _, let delta, let moved, let wasSelected):
             cancelDraft()
             guard document.items.indices.contains(index) else { return }
             var item = document.items[index]
             if moved {
                 item.shape = item.shape.offsetBy(dx: delta.dx, dy: delta.dy)
                 document.replace(at: index, with: item)
-            } else if tool == .text, case .text = item.shape {
+            } else if wasSelected {
+                // 已选中的文字再点一下 = 编辑；第一次点只是选中
                 editText(at: index)
                 return
             }
-            NSCursor.openHand.set()
+            PinCursors.move.set()
+        case .resizing(let index, _, _, let preview):
+            cancelDraft()
+            guard document.items.indices.contains(index) else { return }
+            var item = document.items[index]
+            item.shape = preview
+            document.replace(at: index, with: item)
         case nil:
             return
         }
@@ -241,6 +422,8 @@ final class PinCanvasView: NSView {
             commitText()
         } else if gesture != nil {
             cancelDraft()
+        } else if selectedIndex != nil {
+            selectedIndex = nil
         } else if tool != nil {
             tool = nil
         } else {
@@ -267,6 +450,7 @@ final class PinCanvasView: NSView {
     override func keyDown(with event: NSEvent) {
         switch Int(event.keyCode) {
         case kVK_Escape: handleEscape()
+        case kVK_Delete, kVK_ForwardDelete: deleteSelection()
         // 回车 = 复制并关闭。输入标注文字时回车被输入框先拿走（确认文字），不会走到这里
         case kVK_Return, kVK_ANSI_KeypadEnter: actions?.pinCopy()
         case kVK_Space: actions?.pinToggleToolbar()
@@ -298,7 +482,7 @@ final class PinCanvasView: NSView {
         return true
     }
 
-    /// Esc 逐层退出：颜色面板 → 输入中的文字 → 画到一半的形状 → 选中的工具 → 关闭贴图
+    /// Esc 逐层退出：颜色面板 → 输入中的文字 → 画到一半的形状 → 选中的文字 → 选中的工具 → 关闭贴图
     func handleEscape() {
         if actions?.pinDismissPopover() == true {
             return
@@ -306,6 +490,8 @@ final class PinCanvasView: NSView {
             cancelText()
         } else if gesture != nil {
             cancelDraft()
+        } else if selectedIndex != nil {
+            selectedIndex = nil
         } else if tool != nil {
             tool = nil
         } else {
@@ -313,13 +499,22 @@ final class PinCanvasView: NSView {
         }
     }
 
+    /// Delete：删掉选中的文字
+    func deleteSelection() {
+        guard let index = selectedIndex else { return }
+        selectedIndex = nil
+        document.remove(at: index)
+    }
+
     func undo() {
         commitText()
+        selectedIndex = nil // 撤销后同一下标可能已是别的标注
         document.undo()
     }
 
     func redo() {
         commitText()
+        selectedIndex = nil
         document.redo()
     }
 
@@ -356,15 +551,17 @@ final class PinCanvasView: NSView {
 
     /// 重新编辑已有文字：输入框放在原位、带上原文，光标在末尾，颜色切到它的颜色
     private func editText(at index: Int) {
-        guard case .text(let string, let origin) = document.items[index].shape else { return }
+        guard case .text(let string, let origin, let fontSize) = document.items[index].shape else { return }
         color = document.items[index].color
+        selectedIndex = nil
         editingIndex = index
         needsDisplay = true
-        beginText(at: origin, text: string)
+        beginText(at: origin, text: string, fontSize: fontSize)
     }
 
-    private func beginText(at point: CGPoint, text: String = "") {
-        let font = AnnotationStyle.font(scale: zoom)
+    private func beginText(at point: CGPoint, text: String = "", fontSize: CGFloat = Annotation.defaultFontSize) {
+        textFontSize = fontSize
+        let font = AnnotationStyle.font(size: fontSize, scale: zoom)
         let field = NSTextField(string: text)
         field.isBordered = false
         field.isBezeled = false
@@ -400,7 +597,8 @@ final class PinCanvasView: NSView {
         let index = editingIndex
         endTextEditing(field)
         let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let item = StyledAnnotation(shape: .text(text, origin: textOrigin), color: color)
+        let item = StyledAnnotation(
+            shape: .text(text, origin: textOrigin, fontSize: textFontSize), color: color)
         if let index {
             if isEmpty {
                 document.remove(at: index)
@@ -444,6 +642,49 @@ extension PinCanvasView: NSTextFieldDelegate {
     /// 点到别处（换工具、点画布）导致失焦时也落盘
     func controlTextDidEndEditing(_ obj: Notification) {
         commitText()
+    }
+}
+
+/// 选中框用的光标。macOS 15 之前没有公开的「移动」和斜向缩放光标，用 SF Symbol 画：
+/// 白色描边 + 黑色图形，和系统光标一样在深浅背景上都看得清
+enum PinCursors {
+    static let move = symbolCursor("arrow.up.and.down.and.arrow.left.and.right")
+    private static let resizeDiagonal = symbolCursor("arrow.up.left.and.arrow.down.right")
+    private static let resizeAntiDiagonal = symbolCursor("arrow.up.right.and.arrow.down.left")
+
+    static func resize(_ corner: PinCanvasView.Corner) -> NSCursor {
+        switch corner {
+        case .topLeft, .bottomRight: return resizeDiagonal
+        case .topRight, .bottomLeft: return resizeAntiDiagonal
+        }
+    }
+
+    private static func symbolCursor(_ name: String) -> NSCursor {
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .bold)
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) else { return .openHand }
+        let outline: CGFloat = 1.5
+        let size = NSSize(width: symbol.size.width + outline * 2 + 2, height: symbol.size.height + outline * 2 + 2)
+        let image = NSImage(size: size, flipped: false) { bounds in
+            let rect = NSRect(
+                x: (bounds.width - symbol.size.width) / 2, y: (bounds.height - symbol.size.height) / 2,
+                width: symbol.size.width, height: symbol.size.height)
+            func draw(_ color: NSColor, offset: CGPoint) {
+                let tinted = NSImage(size: symbol.size, flipped: false) { b in
+                    symbol.draw(in: b)
+                    color.set()
+                    b.fill(using: .sourceAtop)
+                    return true
+                }
+                tinted.draw(in: rect.offsetBy(dx: offset.x, dy: offset.y))
+            }
+            for angle in stride(from: 0.0, to: 2 * Double.pi, by: Double.pi / 4) {
+                draw(.white, offset: CGPoint(x: cos(angle) * outline, y: sin(angle) * outline))
+            }
+            draw(.black, offset: .zero)
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: size.width / 2, y: size.height / 2))
     }
 }
 

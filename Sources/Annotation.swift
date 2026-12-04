@@ -27,8 +27,13 @@ enum Annotation: Equatable {
     case rectangle(CGRect)
     case ellipse(CGRect)
     case arrow(from: CGPoint, to: CGPoint)
-    /// origin 是文字框左上角
-    case text(String, origin: CGPoint)
+    /// origin 是文字框左上角；fontSize 是图像点坐标下的字号，拖四个角缩放改的就是它
+    case text(String, origin: CGPoint, fontSize: CGFloat = 18)
+
+    /// 新写文字的默认字号
+    static let defaultFontSize: CGFloat = 18
+    /// 拖角缩放的字号范围
+    static let fontSizeRange: ClosedRange<CGFloat> = 8...200
 
     /// 小于这个尺寸的拖拽当作误点，不生成标注
     static let minimumSize: CGFloat = 3
@@ -60,8 +65,8 @@ extension Annotation {
         case .arrow(let from, let to):
             return .arrow(
                 from: CGPoint(x: from.x + dx, y: from.y + dy), to: CGPoint(x: to.x + dx, y: to.y + dy))
-        case .text(let string, let origin):
-            return .text(string, origin: CGPoint(x: origin.x + dx, y: origin.y + dy))
+        case .text(let string, let origin, let fontSize):
+            return .text(string, origin: CGPoint(x: origin.x + dx, y: origin.y + dy), fontSize: fontSize)
         }
     }
 

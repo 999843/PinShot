@@ -17,14 +17,12 @@ extension AnnotationColor {
 /// 线宽和字号固定，颜色由每个标注自带。
 enum AnnotationStyle {
     static let lineWidth: CGFloat = 3
-    static let fontSize: CGFloat = 18
-
-    static func font(scale: CGFloat = 1) -> NSFont {
-        .systemFont(ofSize: fontSize * scale, weight: .semibold)
+    static func font(size: CGFloat = Annotation.defaultFontSize, scale: CGFloat = 1) -> NSFont {
+        .systemFont(ofSize: size * scale, weight: .semibold)
     }
 
-    static func textAttributes(_ color: AnnotationColor) -> [NSAttributedString.Key: Any] {
-        [.font: font(), .foregroundColor: color.nsColor]
+    static func textAttributes(_ color: AnnotationColor, size: CGFloat) -> [NSAttributedString.Key: Any] {
+        [.font: font(size: size), .foregroundColor: color.nsColor]
     }
 }
 
@@ -45,9 +43,9 @@ enum AnnotationRenderer {
             stroke(NSBezierPath(ovalIn: rect))
         case .arrow(let from, let to):
             drawArrow(from: from, to: to)
-        case .text(let string, let origin):
+        case .text(let string, let origin, let fontSize):
             let text = string as NSString
-            let attributes = AnnotationStyle.textAttributes(color)
+            let attributes = AnnotationStyle.textAttributes(color, size: fontSize)
             let size = text.size(withAttributes: attributes)
             // origin 是左上角；非翻转坐标系里 draw(at:) 要的是左下角
             text.draw(
@@ -58,8 +56,8 @@ enum AnnotationRenderer {
     }
 
     /// 文字标注占的矩形（图像点坐标）
-    static func textBounds(_ string: String, origin: CGPoint) -> CGRect {
-        let size = (string as NSString).size(withAttributes: [.font: AnnotationStyle.font()])
+    static func textBounds(_ string: String, origin: CGPoint, fontSize: CGFloat) -> CGRect {
+        let size = (string as NSString).size(withAttributes: [.font: AnnotationStyle.font(size: fontSize)])
         return CGRect(x: origin.x, y: origin.y - size.height, width: size.width, height: size.height)
     }
 
@@ -67,8 +65,8 @@ enum AnnotationRenderer {
     static func hitTest(_ items: [StyledAnnotation], at p: CGPoint, tolerance: CGFloat) -> Int? {
         items.indices.reversed().first { index in
             let shape = items[index].shape
-            if case .text(let string, let origin) = shape {
-                return textBounds(string, origin: origin).insetBy(dx: -tolerance, dy: -tolerance).contains(p)
+            if case .text(let string, let origin, let fontSize) = shape {
+                return textBounds(string, origin: origin, fontSize: fontSize).insetBy(dx: -tolerance, dy: -tolerance).contains(p)
             }
             return shape.strokeContains(p, tolerance: tolerance)
         }
