@@ -14,6 +14,12 @@ protocol PinCanvasActions: AnyObject {
     func pinNudge(dx: CGFloat, dy: CGFloat)
     /// 收起浮在工具条上的弹出层（颜色面板）。有东西被收起返回 true，Esc 就只做这一件事
     func pinDismissPopover() -> Bool
+    /// 把当前选区固定为屏幕贴图（仅截图选区模式有效；已贴图窗口返回 false）
+    func pinToScreen() -> Bool
+}
+
+extension PinCanvasActions {
+    func pinToScreen() -> Bool { false }
 }
 
 /// 贴图内容：底图 + 标注，处理鼠标绘制和键盘快捷键。
@@ -31,6 +37,16 @@ final class PinCanvasView: NSView {
     var onToolChange: ((AnnotationTool?) -> Void)?
     var onColorChange: ((AnnotationColor) -> Void)?
     var onDocumentChange: (() -> Void)?
+
+    /// 作为截图选区覆盖层的子视图时关闭底图/描边/窗口拖动，并把标注裁切在选区内
+    var drawsImage = true
+    var drawsBorder = true
+    var allowsWindowDrag = true
+    var allowsDoubleClickClose = true
+    var allowsZoom = true
+    var annotationClipRect: NSRect? {
+        didSet { if annotationClipRect != oldValue { needsDisplay = true } }
+    }
 
     private(set) var document = AnnotationDocument() {
         didSet {
@@ -137,8 +153,48 @@ final class PinCanvasView: NSView {
 
     // MARK: - 绘制
 
+    func loadDocument(_ document: AnnotationDocument) {
+        cancelText()
+        cancelDraft()
+        selectedIndex = nil
+        self.document = document
+    }
+
+    func clearSelection() {
+        selectedIndex = nil
+    }
+
+    /// 视图坐标下是否点中已有标注或文字选中框（供截图覆盖层决定把事件交给标注还是选区）
+    func hasInteractiveHit(at viewPoint: NSPoint) -> Bool {
+        if selectionZone(at: viewPoint) != nil { return true }
+        let p = CGPoint(x: viewPoint.x / zoom, y: viewPoint.y / zoom)
+        return annotationIndex(at: p) != nil
+    }
+
+    /// 鼠标悬停在已有标注/文字选中框上时对应的光标，否则返回 nil
+    func cursorForAnnotation(at viewPoint: NSPoint) -> NSCursor? {
+        if let zone = selectionZone(at: viewPoint) {
+            switch zone {
+            case .corner(let corner): return PinCursors.resize(corner)
+            case .edge, .inside: return PinCursors.move
+            }
+        }
+        let p = CGPoint(x: viewPoint.x / zoom, y: viewPoint.y / zoom)
+        if annotationIndex(at: p) != nil { return .openHand }
+        return nil
+    }
+
+    var currentToolCursor: NSCursor { toolCursor }
+
     override func draw(_ dirtyRect: NSRect) {
-        image.draw(in: bounds)
+        if drawsImage {
+            image.draw(in: bounds)
+        }
+
+        NSGraphicsContext.saveGraphicsState()
+        if let clip = annotationClipRect {
+            NSBezierPath(rect: clip).addClip()
+        }
 
         NSGraphicsContext.saveGraphicsState()
         let transform = NSAffineTransform()
@@ -151,12 +207,15 @@ final class PinCanvasView: NSView {
         NSGraphicsContext.restoreGraphicsState()
 
         drawSelection()
+        NSGraphicsContext.restoreGraphicsState()
 
-        // 贴图刚出现时和底下的屏幕内容一模一样，靠这圈描边认出它是浮在上面的
-        NSColor.controlAccentColor.withAlphaComponent(0.85).setStroke()
-        let border = NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5))
-        border.lineWidth = 1
-        border.stroke()
+        if drawsBorder {
+            // 贴图刚出现时和底下的屏幕内容一模一样，靠这圈描边认出它是浮在上面的
+            NSColor.controlAccentColor.withAlphaComponent(0.85).setStroke()
+            let border = NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5))
+            border.lineWidth = 1
+            border.stroke()
+        }
     }
 
     override func resetCursorRects() {
@@ -348,8 +407,8 @@ final class PinCanvasView: NSView {
         selectedIndex = nil
         guard let tool else {
             if event.clickCount == 2 {
-                actions?.pinClose()
-            } else {
+                if allowsDoubleClickClose { actions?.pinClose() }
+            } else if allowsWindowDrag {
                 window?.performDrag(with: event)
             }
             return
@@ -416,27 +475,39 @@ final class PinCanvasView: NSView {
         }
     }
 
-    /// 右键：先结束手头的标注，再退出工具，都没有才弹菜单
-    override func rightMouseDown(with event: NSEvent) {
+    /// 右键逐层退出当前编辑态；有东西被退掉返回 true
+    @discardableResult
+    func unwindActiveInteraction() -> Bool {
         if textField != nil {
             commitText()
+            return true
         } else if gesture != nil {
             cancelDraft()
+            return true
         } else if selectedIndex != nil {
             selectedIndex = nil
+            return true
         } else if tool != nil {
             tool = nil
-        } else {
-            NSMenu.popUpContextMenu(contextMenu(), with: event, for: self)
+            return true
         }
+        return false
+    }
+
+    /// 右键：先结束手头的标注，再退出工具，都没有才弹菜单
+    override func rightMouseDown(with event: NSEvent) {
+        guard !unwindActiveInteraction() else { return }
+        NSMenu.popUpContextMenu(contextMenu(), with: event, for: self)
     }
 
     /// 中键：恢复原始大小
     override func otherMouseDown(with event: NSEvent) {
+        guard allowsZoom else { return }
         actions?.pinResetZoom()
     }
 
     override func scrollWheel(with event: NSEvent) {
+        guard allowsZoom else { return }
         let delta = event.scrollingDeltaY
         guard delta != 0 else { return }
         commitText()
@@ -476,6 +547,10 @@ final class PinCanvasView: NSView {
         case "z": undo()
         case "c": actions?.pinCopy()
         case "s": actions?.pinSave()
+        case "p":
+            guard actions?.pinToScreen() == true else {
+                return super.performKeyEquivalent(with: event)
+            }
         case "w": actions?.pinClose()
         default: return super.performKeyEquivalent(with: event)
         }
@@ -656,6 +731,15 @@ enum PinCursors {
         switch corner {
         case .topLeft, .bottomRight: return resizeDiagonal
         case .topRight, .bottomLeft: return resizeAntiDiagonal
+        }
+    }
+
+    static func resize(_ handle: SelectionHandle) -> NSCursor {
+        switch handle {
+        case .topLeft, .bottomRight: return resizeDiagonal
+        case .topRight, .bottomLeft: return resizeAntiDiagonal
+        case .left, .right: return .resizeLeftRight
+        case .top, .bottom: return .resizeUpDown
         }
     }
 

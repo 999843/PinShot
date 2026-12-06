@@ -152,6 +152,18 @@ struct AnnotationDocument {
         items = next
     }
 
+    /// 整体平移所有标注及撤销/恢复栈（截图选区裁切为贴图时，把屏幕坐标换算成裁切图本地坐标）
+    func offsetBy(dx: CGFloat, dy: CGFloat) -> AnnotationDocument {
+        func shift(_ list: [StyledAnnotation]) -> [StyledAnnotation] {
+            list.map { StyledAnnotation(shape: $0.shape.offsetBy(dx: dx, dy: dy), color: $0.color) }
+        }
+        var copy = AnnotationDocument()
+        copy.items = shift(items)
+        copy.past = past.map(shift)
+        copy.future = future.map(shift)
+        return copy
+    }
+
     /// 任何新操作都会清空「恢复」栈，和所有编辑器一致
     private mutating func commit(_ newItems: [StyledAnnotation]) {
         past.append(items)

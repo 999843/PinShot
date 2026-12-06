@@ -25,7 +25,13 @@ final class PinController: NSObject {
 
     static let maxZoom: CGFloat = 8
 
-    init(image: CGImage, pointSize: NSSize, frame: NSRect) {
+    init(
+        image: CGImage,
+        pointSize: NSSize,
+        frame: NSRect,
+        document: AnnotationDocument = AnnotationDocument(),
+        color: AnnotationColor = .red
+    ) {
         self.image = image
         self.pointSize = pointSize
         window = PinWindow(
@@ -50,15 +56,20 @@ final class PinController: NSObject {
         canvas.onColorChange = { [weak self] in self?.toolbar.setColor($0) }
         canvas.onDocumentChange = { [weak self] in self?.refreshUndoState() }
         toolbar.onAction = { [weak self] in self?.handle($0) }
+        if !document.items.isEmpty || document.canUndo || document.canRedo {
+            canvas.loadDocument(document)
+        }
+        canvas.color = color
+        toolbar.setColor(color)
         refreshUndoState()
     }
 
-    /// 刚截完图多半要马上标注或取字，所以工具条默认就打开；空格可收起
-    func show() {
+    /// 展示贴图；从截图选区点「固定」进来时默认收起工具条（空格/右键可随时呼出），减少遮挡
+    func show(showToolbar: Bool = true) {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(canvas)
-        setToolbarVisible(true)
+        setToolbarVisible(showToolbar)
     }
 
     /// 合成后的图（截图 + 标注，原图分辨率）
@@ -72,7 +83,13 @@ final class PinController: NSObject {
     @discardableResult
     func copy(to pasteboard: NSPasteboard) -> Bool {
         guard let composite = compositeImage() else { return false }
-        let rep = NSBitmapImageRep(cgImage: composite)
+        return Self.writeToPasteboard(image: composite, pointSize: pointSize, pasteboard: pasteboard)
+    }
+
+    /// 把合成图以原图 DPI 写入剪贴板（PNG + TIFF 双格式），贴图与截图选区共用
+    @discardableResult
+    static func writeToPasteboard(image: CGImage, pointSize: NSSize, pasteboard: NSPasteboard) -> Bool {
+        let rep = NSBitmapImageRep(cgImage: image)
         rep.size = pointSize // 带上 DPI，粘到别处不会按像素数放大一倍
         guard let png = rep.representation(using: .png, properties: [:]),
               let tiff = rep.tiffRepresentation else { return false }
@@ -84,6 +101,31 @@ final class PinController: NSObject {
         return pasteboard.writeObjects([item])
     }
 
+    /// 弹系统保存面板导出 PNG，贴图与截图选区共用
+    static func presentSavePanel(image: CGImage, pointSize: NSSize, restoreWindow: NSWindow? = nil) {
+        let rep = NSBitmapImageRep(cgImage: image)
+        rep.size = pointSize
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "PinShot \(formatter.string(from: Date())).png"
+
+        NSApp.activate(ignoringOtherApps: true)
+        let response = panel.runModal()
+        restoreWindow?.makeKeyAndOrderFront(nil)
+        guard response == .OK, let url = panel.url else { return }
+
+        do {
+            try png.write(to: url)
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.runModal()
+        }
+    }
+
     // MARK: - 工具条
 
     private func handle(_ action: PinToolbar.Action) {
@@ -93,6 +135,7 @@ final class PinController: NSObject {
         case .undo: canvas.undo()
         case .redo: canvas.redo()
         case .recognize: pinRecognize()
+        case .pin: break
         case .copy: pinCopy()
         case .save: pinSave()
         case .close: pinClose()
@@ -126,11 +169,17 @@ final class PinController: NSObject {
         let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? pin
 
         var y = pin.minY - gap - size.height
+        var below = true
         if y < visible.minY {
             y = pin.maxY + gap
-            if y + size.height > visible.maxY { y = pin.minY + gap }
+            below = false
+            if y + size.height > visible.maxY {
+                y = pin.minY + gap
+                below = true
+            }
         }
         let x = max(visible.minX, min(pin.maxX - size.width, visible.maxX - size.width))
+        toolbar.preferPaletteBelow = below
         toolbar.window.setFrameOrigin(NSPoint(x: x, y: y))
     }
 }
@@ -154,27 +203,7 @@ extension PinController: PinCanvasActions {
 
     func pinSave() {
         guard let composite = compositeImage() else { return }
-        let rep = NSBitmapImageRep(cgImage: composite)
-        rep.size = pointSize
-        guard let png = rep.representation(using: .png, properties: [:]) else { return }
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "PinShot \(formatter.string(from: Date())).png"
-
-        NSApp.activate(ignoringOtherApps: true)
-        let response = panel.runModal()
-        window.makeKeyAndOrderFront(nil)
-        guard response == .OK, let url = panel.url else { return }
-
-        do {
-            try png.write(to: url)
-        } catch {
-            let alert = NSAlert(error: error)
-            alert.runModal()
-        }
+        Self.presentSavePanel(image: composite, pointSize: pointSize, restoreWindow: window)
     }
 
     func pinRecognize() {

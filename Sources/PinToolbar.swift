@@ -3,12 +3,15 @@ import AppKit
 /// 贴图下方的标注工具条。作为贴图窗口的子窗口，跟着贴图一起移动。
 final class PinToolbar: NSObject {
     enum Action: Equatable {
-        case tool(AnnotationTool), color(AnnotationColor), undo, redo, recognize, copy, save, close
+        case tool(AnnotationTool), color(AnnotationColor), undo, redo, recognize, pin, copy, save, close
     }
 
     var onAction: ((Action) -> Void)?
     let window: NSWindow
+    /// 颜色面板默认弹出方向：工具条在选区/贴图下方时为 true，在上方时为 false，避免挡住图
+    var preferPaletteBelow = true
 
+    private let showPinButton: Bool
     private var actions: [ObjectIdentifier: Action] = [:]
     private var toolButtons: [AnnotationTool: ToolbarButton] = [:]
     private var undoButton: ToolbarButton?
@@ -17,13 +20,19 @@ final class PinToolbar: NSObject {
     private(set) var selectedColor: AnnotationColor = .red
     let palette = ColorPalette()
 
-    override init() {
+    init(showPinButton: Bool = false) {
+        self.showPinButton = showPinButton
         window = ToolbarWindow(
             contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false
         )
         super.init()
         build()
         palette.onPick = { [weak self] in self?.chooseColor($0) }
+    }
+
+    func setWindowLevel(_ level: NSWindow.Level) {
+        window.level = level
+        palette.window.level = level
     }
 
     func setSelectedTool(_ tool: AnnotationTool?) {
@@ -55,6 +64,7 @@ final class PinToolbar: NSObject {
         window.backgroundColor = .clear
         window.hasShadow = true
         window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.isReleasedWhenClosed = false
 
         let background = ToolbarBackground()
@@ -85,8 +95,11 @@ final class PinToolbar: NSObject {
         undoButton = undo
         redoButton = redo
         views += [undo, redo, ToolbarSeparator()]
+        views.append(makeButton("text.viewfinder", "取字：识别图中文字", .recognize))
+        if showPinButton {
+            views.append(makeButton("pin", "固定到屏幕 ⌘P", .pin))
+        }
         views += [
-            makeButton("text.viewfinder", "取字：识别图中文字", .recognize),
             makeButton("doc.on.doc", "复制并关闭 ⌘C / ↩", .copy),
             makeButton("square.and.arrow.down", "保存 ⌘S", .save),
             ToolbarSeparator(),
@@ -144,11 +157,10 @@ final class PinToolbar: NSObject {
             hidePalette()
             return
         }
-        guard let parent = window.parent else { return }
+        guard window.parent != nil else { return }
         let anchor = window.convertToScreen(sender.convert(sender.bounds, to: nil))
-        // 工具条在贴图下方就往下弹，在上方就往上弹，都不挡贴图
-        let below = window.frame.midY < parent.frame.midY
-        palette.show(selected: selectedColor, anchor: anchor, toolbar: window, preferBelow: below)
+        palette.show(
+            selected: selectedColor, anchor: anchor, toolbar: window, preferBelow: preferPaletteBelow)
     }
 
     /// 收起颜色面板；本来就没开返回 false
@@ -177,6 +189,7 @@ final class ColorPalette: NSObject {
         window.backgroundColor = .clear
         window.hasShadow = true
         window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.isReleasedWhenClosed = false
 
         let views: [NSView] = AnnotationColor.allCases.map { color in
@@ -210,7 +223,9 @@ final class ColorPalette: NSObject {
 
         let size = window.frame.size
         let gap: CGFloat = 6
-        let screen = (toolbar.screen ?? NSScreen.main)?.visibleFrame ?? toolbar.frame
+        let screenObj = toolbar.screen ?? NSScreen.main
+        let screen = (toolbar.level.rawValue >= NSWindow.Level.screenSaver.rawValue
+            ? screenObj?.frame : screenObj?.visibleFrame) ?? toolbar.frame
         let belowY = toolbar.frame.minY - gap - size.height
         let aboveY = toolbar.frame.maxY + gap
         let fitsBelow = belowY >= screen.minY

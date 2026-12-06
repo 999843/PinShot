@@ -33,7 +33,8 @@ group("HotKeyConfig 快捷键模型") { testHotKeyConfig() }
 group("ShortcutRecorderView 录制状态机") { testShortcutRecorder() }
 group("SettingsWindow 显示刷新") { testSettingsWindow() }
 group("Annotation 标注模型") { testAnnotationModel() }
-group("PinPlacement 贴图摆放") { testPinPlacement() }
+group("CaptureSelection 选区纯几何") { testCaptureSelection() }
+group("Capture 截图选区交互与固定") { testCapture() }
 // 放最后：关闭贴图会交还焦点（hide/deactivate），不影响前面的窗口测试
 group("Pin 贴图交互与导出") { testPin() }
 

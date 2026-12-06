@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let resultWindow = ResultWindow()
     private let settingsWindow = SettingsWindow()
     private var isCapturing = false
+    private var captureSession: CaptureSession?
     private var pins: [PinController] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -33,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
         let capture = NSMenuItem(
-            title: "截图", action: #selector(startCapture), keyEquivalent: ""
+            title: "截图", action: #selector(startCaptureFromMenu), keyEquivalent: ""
         )
         capture.target = self
         menu.addItem(capture)
@@ -145,49 +146,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 主流程
 
+    /// 从菜单栏点进来时等菜单淡出后再截屏，避免把菜单残影冻进画面里
+    @objc private func startCaptureFromMenu() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.startCapture()
+        }
+    }
+
     @objc private func startCapture() {
-        guard !isCapturing else { return }
+        guard !isCapturing, captureSession == nil else { return }
+        let targets = ScreenCapture.currentDisplayTargets()
+        guard !targets.isEmpty else { return }
         isCapturing = true
 
-        let tracker = SelectionTracker()
-        tracker.start()
-
-        // screencapture 会阻塞到用户框选结束，不能占着主线程
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let url = ScreenCapture.interactiveRegion()
+            let screens = ScreenCapture.captureAllScreens(targets: targets)
             DispatchQueue.main.async {
-                let selection = tracker.stop()
-                self?.isCapturing = false
-                guard let url else { return } // 用户按 ESC 取消
-                defer { try? FileManager.default.removeItem(at: url) }
-                self?.pin(imageAt: url, selection: selection)
+                guard let self else { return }
+                guard !screens.isEmpty else {
+                    self.isCapturing = false
+                    self.alert(
+                        "截图失败",
+                        info: "未能获取屏幕画面，请确认已在「系统设置 → 隐私与安全性 → 屏幕录制」中授权 PinShot。"
+                    )
+                    return
+                }
+                self.beginCaptureSession(screens: screens)
             }
         }
     }
 
-    /// 把截图钉在屏幕上，尽量放回框选的原位
-    private func pin(imageAt url: URL, selection: SelectionTracker.Result) {
-        guard let data = try? Data(contentsOf: url),
-              let image = NSBitmapImageRep(data: data)?.cgImage else {
-            alert("截图读取失败", info: "系统截图工具没有产出可读的图片，请重试。")
-            return
+    private func beginCaptureSession(screens: [CapturedScreen]) {
+        let session = CaptureSession(screens: screens)
+        session.onClose = { [weak self] in
+            self?.captureSession = nil
+            self?.isCapturing = false
         }
+        session.onPin = { [weak self] image, pointSize, frame, document, color in
+            self?.openPin(image: image, pointSize: pointSize, frame: frame, document: document, color: color)
+        }
+        session.onRecognize = { [weak self] image in
+            self?.recognize(image)
+        }
+        captureSession = session
+        session.start()
+    }
 
-        // 截图像素按截图所在屏幕的缩放比换算成点，贴图才和原内容一样大
-        let anchor = selection.up ?? NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(anchor, $0.frame, false) } ?? NSScreen.main
-        let scale = screen?.backingScaleFactor ?? 1
-        let size = NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
-        let frame = PinPlacement.frame(
-            imageSize: size, down: selection.down, up: selection.up,
-            fallback: anchor, screenFrame: screen?.frame
+    /// 把选区画面及已有标注固定为屏幕贴图，落在原位
+    private func openPin(
+        image: CGImage, pointSize: NSSize, frame: NSRect, document: AnnotationDocument, color: AnnotationColor
+    ) {
+        let pin = PinController(
+            image: image, pointSize: pointSize, frame: frame, document: document, color: color
         )
-
-        let pin = PinController(image: image, pointSize: size, frame: frame)
         pin.onClose = { [weak self] closed in self?.pins.removeAll { $0 === closed } }
         pin.onRecognize = { [weak self] in self?.recognize($0) }
         pins.append(pin)
-        pin.show()
+        pin.show(showToolbar: false)
     }
 
     private func recognize(_ image: CGImage) {
