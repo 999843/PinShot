@@ -55,8 +55,12 @@ func testCapture() {
         return session
     }
 
-    // ——— 工具条按钮差异：截图选区带「固定」，已贴图窗口不带 ———
+    // ——— 覆盖层窗口配置：严格覆盖全屏不偏移、无系统弹窗动画 ———
     let session = makeSession()
+    eq(session.entries[0].window.frame, screenFrame, "覆盖层窗口保持完整屏幕尺寸，不被菜单栏压低")
+    eq(session.entries[0].window.animationBehavior, .none, "覆盖层关闭系统默认窗口动画，避免闪跳")
+
+    // ——— 工具条按钮差异：截图选区带「固定」，已贴图窗口不带 ———
     let captureButtons = allSubviews(of: session.toolbar.window.contentView!).compactMap { $0 as? NSButton }
     let pinButton = captureButtons.first { $0.toolTip == "固定到屏幕 ⌘P" }
     check(pinButton != nil, "截图选区工具条包含「固定到屏幕」按钮")

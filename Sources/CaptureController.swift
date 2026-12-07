@@ -1,9 +1,15 @@
 import AppKit
+import QuartzCore
 
 /// 全屏截图覆盖层窗口：盖住菜单栏与 Dock，支持多屏及全屏 App 空间。
+/// 必须覆写 `constrainFrameRect`：否则 NSWindow 初始化时会把窗口压到菜单栏以下，导致冻结画面整体下移闪跳。
 final class CaptureOverlayWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
 
 /// 单个屏幕的截图选区视图：底图 + 暗角遮罩 + 选区内标注画布 + 选区边框/8 个调节手柄/尺寸标签。
@@ -13,16 +19,16 @@ final class CaptureOverlayWindow: NSWindow {
 /// - 没选标注工具时：拖四角/四边自由调整大小，拖选区内部移动位置，拖选区外部（未标注时）重新框选，双击复制并关闭
 /// - 选了标注工具时：在选区内画图/写字；按 Esc、右键或再点工具退出标注后，即可继续调整选区边界（已有标注紧贴原画面不漂移）
 final class CaptureOverlayView: NSView {
-    let screenImage: NSImage
     let canvas: PinCanvasView
+    private let backdropView: CaptureBackdropView
     private let chromeView: SelectionChromeView
 
     var selection: NSRect? {
         didSet {
             guard selection != oldValue else { return }
+            backdropView.selection = selection
             canvas.annotationClipRect = selection
             chromeView.selection = selection
-            needsDisplay = true
             onSelectionChange?(selection)
         }
     }
@@ -45,10 +51,15 @@ final class CaptureOverlayView: NSView {
 
     init(screen: CapturedScreen) {
         let size = screen.frame.size
-        screenImage = NSImage(cgImage: screen.image, size: size)
+        let rect = NSRect(origin: .zero, size: size)
+        let screenImage = NSImage(cgImage: screen.image, size: size)
+        backdropView = CaptureBackdropView(frame: rect, cgImage: screen.image, scale: screen.scale)
         canvas = PinCanvasView(image: screenImage, imageSize: size)
-        chromeView = SelectionChromeView(frame: NSRect(origin: .zero, size: size))
-        super.init(frame: NSRect(origin: .zero, size: size))
+        chromeView = SelectionChromeView(frame: rect)
+        super.init(frame: rect)
+
+        backdropView.autoresizingMask = [.width, .height]
+        addSubview(backdropView)
 
         canvas.drawsImage = false
         canvas.drawsBorder = false
@@ -70,6 +81,15 @@ final class CaptureOverlayView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// 窗口出现前把遮罩先设为透明：冻结底图先无缝盖住原桌面，再柔和淡入遮罩，避免白屏闪跳
+    func prepareForFadeIn() {
+        backdropView.prepareForFadeIn()
+    }
+
+    func animateScrimIn(duration: CFTimeInterval = 0.12) {
+        backdropView.animateScrimIn(duration: duration)
+    }
 
     /// 同步工具态到选区装饰层：选了标注工具时隐藏 8 个调节手柄，避免挡住靠近边缘的标注
     func setHandlesVisible(_ visible: Bool) {
@@ -97,20 +117,6 @@ final class CaptureOverlayView: NSView {
             return hit
         }
         return self
-    }
-
-    // MARK: - 绘制
-
-    override func draw(_ dirtyRect: NSRect) {
-        screenImage.draw(in: bounds)
-
-        let dim = NSBezierPath(rect: bounds)
-        if let selection, selection.width > 0, selection.height > 0 {
-            dim.appendRect(selection)
-            dim.windingRule = .evenOdd
-        }
-        NSColor.black.withAlphaComponent(0.42).setFill()
-        dim.fill()
     }
 
     // MARK: - 光标
@@ -273,6 +279,84 @@ final class CaptureOverlayView: NSView {
     }
 }
 
+/// GPU 驱动的冻结底图 + 暗角遮罩层：
+/// - 底图直接把 CGImage 交给 CALayer，免去首次 draw 懒解码造成的白闪，且拖动选区时零重绘开销
+/// - 遮罩用 CAShapeLayer（evenOdd 镂空）+ 120ms 柔和淡入，让进入截图态自然顺滑
+private final class CaptureBackdropView: NSView {
+    private let imageLayer = CALayer()
+    private let scrimLayer = CAShapeLayer()
+
+    var selection: NSRect? {
+        didSet { if selection != oldValue { updateScrimPath() } }
+    }
+
+    init(frame: NSRect, cgImage: CGImage, scale: CGFloat) {
+        super.init(frame: frame)
+        let root = CALayer()
+        root.frame = bounds
+        root.contentsScale = scale
+        layer = root
+        wantsLayer = true
+
+        let noAnim: [String: CAAction] = [
+            "bounds": NSNull(), "position": NSNull(), "contents": NSNull(),
+            "path": NSNull(), "opacity": NSNull(),
+        ]
+        imageLayer.actions = noAnim
+        imageLayer.frame = bounds
+        imageLayer.contents = cgImage
+        imageLayer.contentsScale = scale
+        imageLayer.contentsGravity = .resize
+        root.addSublayer(imageLayer)
+
+        scrimLayer.actions = noAnim
+        scrimLayer.frame = bounds
+        scrimLayer.contentsScale = scale
+        scrimLayer.fillColor = NSColor.black.withAlphaComponent(0.42).cgColor
+        scrimLayer.fillRule = .evenOdd
+        scrimLayer.opacity = 1
+        root.addSublayer(scrimLayer)
+        updateScrimPath()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        imageLayer.frame = bounds
+        scrimLayer.frame = bounds
+        updateScrimPath()
+    }
+
+    func prepareForFadeIn() {
+        scrimLayer.removeAnimation(forKey: "scrimFadeIn")
+        scrimLayer.opacity = 0
+    }
+
+    func animateScrimIn(duration: CFTimeInterval) {
+        let anim = CABasicAnimation(keyPath: "opacity")
+        anim.fromValue = Float(0)
+        anim.toValue = Float(1)
+        anim.duration = duration
+        anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        scrimLayer.opacity = 1
+        scrimLayer.add(anim, forKey: "scrimFadeIn")
+    }
+
+    private func updateScrimPath() {
+        let path = CGMutablePath()
+        path.addRect(bounds)
+        if let selection, selection.width > 0, selection.height > 0 {
+            path.addRect(selection)
+        }
+        scrimLayer.path = path
+    }
+}
+
 /// 选区装饰层（边框 + 8 个调节手柄 + 尺寸胶囊），纯绘制不拦点击，盖在标注画布上方。
 private final class SelectionChromeView: NSView {
     var selection: NSRect? {
@@ -382,10 +466,16 @@ final class CaptureSession: NSObject {
                 contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false
             )
             window.level = .screenSaver
+            window.setFrame(screen.frame, display: false)
+            window.backgroundColor = .clear
+            window.animationBehavior = .none
             window.hasShadow = false
             window.isOpaque = true
             window.isReleasedWhenClosed = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            if let colorSpace = screen.colorSpace {
+                window.colorSpace = colorSpace
+            }
 
             let view = CaptureOverlayView(screen: screen)
             view.autoresizingMask = [.width, .height]
@@ -404,13 +494,25 @@ final class CaptureSession: NSObject {
     }
 
     func start() {
-        NSApp.activate(ignoringOtherApps: true)
-        for (index, entry) in entries.enumerated() where index != activeIndex {
-            entry.window.orderFront(nil)
+        // 1. 先让所有全屏覆盖层以「纯冻结原画面（遮罩透明）」预提交到图层树，再无缝盖住桌面
+        for entry in entries {
+            entry.view.prepareForFadeIn()
+            entry.window.layoutIfNeeded()
+            entry.window.display()
         }
+        CATransaction.flush()
+        for entry in entries {
+            entry.window.orderFrontRegardless()
+        }
+        // 2. 桌面已被冻结画面盖严后再激活本 App：底层原前台 App 失焦变暗的过程完全不可见，消除闪屏
+        NSApp.activate(ignoringOtherApps: true)
         if let active = activeEntry {
             active.window.makeKeyAndOrderFront(nil)
             active.window.makeFirstResponder(active.view.canvas)
+        }
+        // 3. 柔和淡入暗角遮罩，自然过渡到截图态
+        for entry in entries {
+            entry.view.animateScrimIn()
         }
         NSCursor.crosshair.set()
     }

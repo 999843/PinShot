@@ -6,6 +6,14 @@ struct CapturedScreen {
     let frame: NSRect
     let image: CGImage
     let scale: CGFloat
+    let colorSpace: NSColorSpace?
+
+    init(frame: NSRect, image: CGImage, scale: CGFloat, colorSpace: NSColorSpace? = nil) {
+        self.frame = frame
+        self.image = image
+        self.scale = scale
+        self.colorSpace = colorSpace
+    }
 }
 
 enum ScreenCapture {
@@ -13,6 +21,7 @@ enum ScreenCapture {
         let frame: NSRect
         let quartzBounds: CGRect
         let scale: CGFloat
+        let colorSpace: NSColorSpace?
     }
 
     /// 必须在主线程调用，收集当前所有连接显示器的逻辑区域与缩放比。
@@ -23,7 +32,8 @@ enum ScreenCapture {
             return DisplayTarget(
                 frame: screen.frame,
                 quartzBounds: CGDisplayBounds(id),
-                scale: screen.backingScaleFactor
+                scale: screen.backingScaleFactor,
+                colorSpace: screen.colorSpace
             )
         }
     }
@@ -42,7 +52,9 @@ enum ScreenCapture {
             DispatchQueue.global(qos: .userInitiated).async {
                 defer { group.leave() }
                 guard let image = captureRect(target.quartzBounds) else { return }
-                let screen = CapturedScreen(frame: target.frame, image: image, scale: target.scale)
+                let screen = CapturedScreen(
+                    frame: target.frame, image: image, scale: target.scale, colorSpace: target.colorSpace
+                )
                 lock.lock()
                 results[index] = screen
                 lock.unlock()
