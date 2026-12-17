@@ -53,7 +53,7 @@ tr -d '\n' < "$PASS" | gh secret set SIGNING_CERT_PASSWORD --repo "$REPO"
 
 if [ "${1:-}" = "--local" ]; then
 	if security find-identity -p codesigning | grep -qF "\"$NAME\""; then
-		echo "本机钥匙串里已有「$NAME」，跳过导入"
+		echo "本机钥匙串里已有「${NAME}」，跳过导入"
 	else
 		security import "$P12" -k "$HOME/Library/Keychains/login.keychain-db" \
 			-P "$(cat "$PASS")" -T /usr/bin/codesign

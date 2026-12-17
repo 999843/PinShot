@@ -47,7 +47,7 @@ SIGN_HASH="$(security find-identity -p codesigning | awk -v name="\"$SIGN_ID\"" 
 
 if [ -n "$SIGN_HASH" ]; then
 	codesign --force --sign "$SIGN_HASH" "$APP"
-	echo "🔏 稳定证书签名: $SIGN_ID（权限可跨重建保留）"
+	echo "🔏 稳定证书签名: ${SIGN_ID}（权限可跨重建保留）"
 elif [ "${PINSHOT_REQUIRE_SIGNING:-}" = "1" ]; then
 	# 发布时宁可失败：悄悄退回 ad-hoc 会让所有用户又要重新授权
 	echo "❌ 找不到签名证书: $SIGN_ID" >&2
