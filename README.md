@@ -2,7 +2,7 @@
 
 > **仅 macOS 13+**（Apple Silicon / Intel）。实现依赖 Vision、AppKit、Carbon 等 Apple 专有框架，
 > Windows / Linux 无法运行，也没有移植计划。
-> Windows 上请用微软官方免费的 **PowerToys → Text Extractor**，功能等价。
+> Windows 上截图、标注、贴图请用 **Snipaste**，取字用微软官方免费的 **PowerToys → Text Extractor**。
 
 macOS 菜单栏截图小工具：**一个快捷键**冻结屏幕并框选 → 自由微调截图区域 → 画框、画圈、箭头、写字 → 直接复制 / 保存 /「取字」，或者点工具栏「固定」把截图钉在屏幕上（贴图）。交互参照 Snipaste。
 
