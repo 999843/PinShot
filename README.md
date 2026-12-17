@@ -143,16 +143,21 @@ git tag v0.3.0 && git push origin v0.3.0
 
 ## 让权限不再反复失效
 
-默认 ad-hoc 签名（`codesign --sign -`）下，**每次重建都会重新索要屏幕录制权限**：TCC 对 ad-hoc App 按 cdhash 认人，代码一变 cdhash 就变，系统当成一个新 App。系统设置里那条旧记录会残留、看着是开的，实际对不上。
+TCC 按签名身份认 App。ad-hoc 签名（`codesign --sign -`）的身份是 cdhash，代码一变就变，系统当成一个新 App，**每次更新或重建都会重新索要屏幕录制权限**。系统设置里那条旧记录会残留、看着是开的，实际对不上。
 
-只在你还要继续改代码时才需要根治。做一张自签名证书即可：
+解决办法是用一张固定的自签名证书，身份绑定到证书上，跨版本不变：
 
-1. 打开「钥匙串访问」→ 菜单栏「钥匙串访问 → 证书助理 → 创建证书…」
-2. 名称填 **`PinShot Signing`**，身份类型「自签名根证书」，证书类型 **「代码签名」**
-3. 创建完成后验证：`security find-identity -v -p codesigning` 应能看到它
+```bash
+./scripts/setup-signing.sh --local
+```
 
-之后 `./build.sh` 会自动改用它签名（输出 `🔏 稳定证书签名`），权限跨重建保留。
-证书名想换的话，用 `PINSHOT_SIGN_ID=你的名字 ./build.sh`。
+只需运行一次（需要 `gh` 已登录且对仓库有管理权限）。它会生成证书、存进 GitHub Secrets 供发布流程签名；`--local` 再导入本机钥匙串，之后 `./build.sh` 也用同一身份（输出 `🔏 稳定证书签名`）。
+
+- 证书在 `~/.pinshot-signing`，**务必备份，不要提交进仓库**。丢了只能换新证书，所有用户要再授权一次；私钥泄露则别人能签出系统认作 PinShot 的程序
+- 发布流程找不到证书会直接失败，不会退回 ad-hoc
+- 自己 fork 构建、不想配证书也没关系，`./build.sh` 会用 ad-hoc 签名。想用别的证书：`PINSHOT_SIGN_ID=证书名 ./build.sh`
+
+自签名不等于 Apple 公证，首次打开的「无法验证开发者」提示仍然会有。
 
 **权限已经乱掉时的清理**：在系统设置 → 隐私与安全性 → 录屏与系统录音里，选中 PinShot 点 `−` 删除旧记录，再重启 App 重新授权一次。
 
@@ -205,6 +210,7 @@ Tests/                         单元测试，不进 App 产物
 
 build.sh                       构建 App
 test.sh                        跑测试（./test.sh）
+scripts/setup-signing.sh       生成签名证书并存进 GitHub Secrets（只需一次）
 
 Icon/
 ├── icon.svg                   图标源文件，改这个

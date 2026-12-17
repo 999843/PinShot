@@ -42,9 +42,16 @@ cp Icon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # 用一张自签名证书就能让签名身份稳定下来，跨重建保留授权。见 README。
 SIGN_ID="${PINSHOT_SIGN_ID:-PinShot Signing}"
 
-if security find-identity -v -p codesigning 2>/dev/null | grep -qF "$SIGN_ID"; then
-	codesign --force --sign "$SIGN_ID" "$APP"
+# 不能加 -v：它只列系统信任的证书，自签名证书不在其中，但照样能签
+SIGN_HASH="$(security find-identity -p codesigning | awk -v name="\"$SIGN_ID\"" 'index($0, name) { print $2; exit }')"
+
+if [ -n "$SIGN_HASH" ]; then
+	codesign --force --sign "$SIGN_HASH" "$APP"
 	echo "🔏 稳定证书签名: $SIGN_ID（权限可跨重建保留）"
+elif [ "${PINSHOT_REQUIRE_SIGNING:-}" = "1" ]; then
+	# 发布时宁可失败：悄悄退回 ad-hoc 会让所有用户又要重新授权
+	echo "❌ 找不到签名证书: $SIGN_ID" >&2
+	exit 1
 else
 	codesign --force --sign - "$APP"
 	echo "⚠️  ad-hoc 签名：重建后需重新授权屏幕录制。根治办法见 README。"
