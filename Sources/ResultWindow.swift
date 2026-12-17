@@ -31,6 +31,8 @@ final class ResultWindow: NSObject, NSWindowDelegate {
         )
         window.title = "识别结果"
         window.level = .floating
+        // 贴图在所有桌面都能取字：结果窗要来到当前桌面，而不是把用户带回它上次所在的桌面
+        window.collectionBehavior = [.moveToActiveSpace]
         window.isReleasedWhenClosed = false
         window.delegate = self
 

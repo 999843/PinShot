@@ -45,8 +45,8 @@ final class PinController: NSObject {
         window.level = .floating
         window.hasShadow = true
         window.isReleasedWhenClosed = false
-        // 截的是全屏 App 的内容时，贴图也要能出现在那个全屏空间里
-        window.collectionBehavior = [.fullScreenAuxiliary]
+        // 固定是全局的：切到任何桌面都在原位；fullScreenAuxiliary 让它也能盖在全屏 App 的空间里
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.delegate = self
 
         canvas.autoresizingMask = [.width, .height]
@@ -262,14 +262,15 @@ extension PinController: NSWindowDelegate {
 
 /// 窗口关掉后把焦点交还给之前在用的 App。
 enum FocusHandoff {
-    /// - 还有设置窗/结果窗开着：把焦点给它
-    /// - 只剩贴图：只交出前台、不能 hide——hide 会把所有贴图一起藏掉
+    /// - 当前桌面还有设置窗/结果窗开着：把焦点给它
+    /// - 只剩贴图，或那些窗口在别的桌面：只交出前台、不能 hide——hide 会把所有贴图一起藏掉
     /// - 什么都不剩：hide，系统自动激活上一个 App
     static func relinquish() {
         let open = NSApp.windows.filter {
             $0.isVisible && ($0 is PinWindow || $0.styleMask.contains(.titled))
         }
-        if let regular = open.first(where: { !($0 is PinWindow) }) {
+        // 贴图在所有桌面都能关，窗口却可能开在另一个桌面：激活它会把用户拽过去，所以只认当前桌面的
+        if let regular = open.first(where: { !($0 is PinWindow) && $0.isOnActiveSpace }) {
             regular.makeKeyAndOrderFront(nil)
         } else if open.isEmpty {
             NSApp.hide(nil)

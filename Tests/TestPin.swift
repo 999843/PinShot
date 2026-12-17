@@ -63,6 +63,11 @@ func testPin() {
     var closed = 0
     pin.onClose = { _ in closed += 1 }
 
+    // ——— 固定是全局的 ———
+    check(pin.window.collectionBehavior.contains(.canJoinAllSpaces), "贴图出现在所有桌面，切桌面不消失")
+    check(pin.window.collectionBehavior.contains(.fullScreenAuxiliary), "贴图能盖在全屏 App 上")
+    check(pin.toolbar.window.collectionBehavior.contains(.canJoinAllSpaces), "工具条跟着贴图出现在所有桌面")
+
     // ——— 画形状 ———
     canvas.tool = .rectangle
     drag(canvas, from: NSPoint(x: 10, y: 10), to: NSPoint(x: 60, y: 40))
